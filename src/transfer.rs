@@ -179,15 +179,19 @@ fn copy_recursive_progress(
 }
 
 fn register_cancel(app: &tauri::AppHandle, id: &str) -> Arc<AtomicBool> {
-    let flag = Arc::new(AtomicBool::new(false));
     if let Some(state) = app.try_state::<AppState>() {
-        state
-            .cancel_flags
-            .lock()
-            .unwrap()
-            .insert(id.to_string(), flag.clone());
+        let mut flags = state.cancel_flags.lock().unwrap();
+        // Reuse an existing flag instead of overwriting it: a cancellation that
+        // arrived between two targets of the same batch stays sticky and stops
+        // the next target as soon as it starts.
+        if let Some(flag) = flags.get(id) {
+            return flag.clone();
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        flags.insert(id.to_string(), flag.clone());
+        return flag;
     }
-    flag
+    Arc::new(AtomicBool::new(false))
 }
 
 fn unregister_cancel(app: &tauri::AppHandle, id: &str) {
@@ -561,9 +565,13 @@ pub(crate) async fn move_path_progress(
 #[tauri::command]
 pub(crate) fn cancel_copy(id: String, app: tauri::AppHandle) -> Result<(), String> {
     if let Some(state) = app.try_state::<AppState>() {
-        if let Some(flag) = state.cancel_flags.lock().unwrap().get(&id) {
-            flag.store(true, Ordering::Relaxed);
-        }
+        let mut flags = state.cancel_flags.lock().unwrap();
+        // Create the flag when no operation is running at the moment so the
+        // cancellation is not lost before the next target of the batch starts.
+        let flag = flags
+            .entry(id)
+            .or_insert_with(|| Arc::new(AtomicBool::new(false)));
+        flag.store(true, Ordering::Relaxed);
     }
     Ok(())
 }
