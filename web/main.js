@@ -221,6 +221,7 @@ function updateCols(side) {
 }
 
 async function loadDir(side, path, preserveSelection = false) {
+  const seq = (state[side].loadSeq = (state[side].loadSeq || 0) + 1);
   try {
     const current = state[side];
     const selectedRow = preserveSelection && current.rows
@@ -230,6 +231,7 @@ async function loadDir(side, path, preserveSelection = false) {
       ? selectedRow.entry.name
       : null;
     const listing = await invoke("list_dir", { path });
+    if (state[side].loadSeq !== seq) return;
     const s = state[side];
     s.path = listing.path;
     s.parent = listing.parent ?? null;
@@ -246,6 +248,7 @@ async function loadDir(side, path, preserveSelection = false) {
     render(side);
     heads[side].textContent = listing.path;
   } catch (err) {
+    if (state[side].loadSeq !== seq) return;
     alertModal(t("err.title"), String(err));
     const s = state[side];
     if (s.path) {
@@ -612,8 +615,17 @@ async function refresh(side) {
 }
 
 window.addEventListener("focus", () => {
-  refresh("left");
-  refresh("right");
+  // refresh() reloads every panel showing the same path, so one call per
+  // unique path is enough (and avoids racing duplicate listings).
+  const seen = new Set();
+  for (const side of ["left", "right"]) {
+    const p = state[side].path;
+    if (!p) continue;
+    const key = p.replace(/[\\/]$/, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refresh(side);
+  }
 });
 
 function swapPanels() {
