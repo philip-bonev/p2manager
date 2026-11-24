@@ -99,56 +99,60 @@ fn shell_execute(path: &Path, verb: Option<&str>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn open_path(path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    if !p.exists() {
-        return Err(format!("Does not exist: {}", path));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        shell_execute(&p, None)?;
-        return Ok(());
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        #[cfg(unix)]
-        {
-            if p.is_file() && should_try_execute(&p) {
-                if std::process::Command::new(&path).spawn().is_ok() {
-                    return Ok(());
-                }
-                // fallback към отваряне с асоциирана програма (напр. NFS с noexec)
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            if p.is_file() && is_executable(&p) {
-                if std::process::Command::new(&path).spawn().is_ok() {
-                    return Ok(());
-                }
-            }
+pub(crate) async fn open_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&path);
+        if !p.exists() {
+            return Err(format!("Does not exist: {}", path));
         }
 
-        #[cfg(target_os = "macos")]
-        let result = {
-            let mut cmd = std::process::Command::new("open");
-            // macOS 27 does not deliver the document to an already running
-            // application, so files are always opened in a new instance.
-            if !p.is_dir() {
-                cmd.arg("-n");
+        #[cfg(target_os = "windows")]
+        {
+            shell_execute(&p, None)?;
+            return Ok(());
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            #[cfg(unix)]
+            {
+                if p.is_file() && should_try_execute(&p) {
+                    if std::process::Command::new(&path).spawn().is_ok() {
+                        return Ok(());
+                    }
+                    // fallback към отваряне с асоциирана програма (напр. NFS с noexec)
+                }
             }
-            cmd.arg(&path).spawn()
-        };
+            #[cfg(not(unix))]
+            {
+                if p.is_file() && is_executable(&p) {
+                    if std::process::Command::new(&path).spawn().is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
 
-        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-        let result = std::process::Command::new("xdg-open").arg(&path).spawn();
+            #[cfg(target_os = "macos")]
+            let result = {
+                let mut cmd = std::process::Command::new("open");
+                // macOS 27 does not deliver the document to an already running
+                // application, so files are always opened in a new instance.
+                if !p.is_dir() {
+                    cmd.arg("-n");
+                }
+                cmd.arg(&path).spawn()
+            };
 
-        return result
-            .map(|_| ())
-            .map_err(|e| format!("Error opening {}: {}", path, e));
-    }
+            #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+            let result = std::process::Command::new("xdg-open").arg(&path).spawn();
+
+            return result
+                .map(|_| ())
+                .map_err(|e| format!("Error opening {}: {}", path, e));
+        }
+    })
+    .await
+    .map_err(|e| format!("Error opening file: {}", e))?
 }
 
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
@@ -168,36 +172,40 @@ fn default_editor_command(path: &str) -> std::process::Command {
 }
 
 #[tauri::command]
-pub(crate) fn edit_path(path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    if !p.exists() {
-        return Err(format!("Does not exist: {}", path));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        match shell_execute(&p, Some("edit")) {
-            Ok(()) => return Ok(()),
-            Err(_) => shell_execute(&p, None)?,
+pub(crate) async fn edit_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&path);
+        if !p.exists() {
+            return Err(format!("Does not exist: {}", path));
         }
-        return Ok(());
-    }
 
-    #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open")
-        .arg("-e")
-        .arg(&path)
-        .spawn();
+        #[cfg(target_os = "windows")]
+        {
+            match shell_execute(&p, Some("edit")) {
+                Ok(()) => return Ok(()),
+                Err(_) => shell_execute(&p, None)?,
+            }
+            return Ok(());
+        }
 
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-    let result = default_editor_command(&path).spawn();
+        #[cfg(target_os = "macos")]
+        let result = std::process::Command::new("open")
+            .arg("-e")
+            .arg(&path)
+            .spawn();
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        result
-            .map(|_| ())
-            .map_err(|e| format!("Error editing {}: {}", path, e))
-    }
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        let result = default_editor_command(&path).spawn();
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            result
+                .map(|_| ())
+                .map_err(|e| format!("Error editing {}: {}", path, e))
+        }
+    })
+    .await
+    .map_err(|e| format!("Error editing file: {}", e))?
 }
 
 #[cfg(unix)]
@@ -459,30 +467,46 @@ fn launch(
 }
 
 #[tauri::command]
-pub(crate) fn run_diff(path_a: String, path_b: String) -> Result<(), String> {
-    let settings = load_settings();
-    let cmd = settings.diff_command.trim().to_string();
-    if cmd.is_empty() {
-        return Err("No external diff program configured.".to_string());
-    }
-    let command = build_command(&cmd, &[path_a, path_b])?;
-    launch(command, settings.diff_in_terminal, None)
+pub(crate) async fn run_diff(path_a: String, path_b: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = load_settings();
+        let cmd = settings.diff_command.trim().to_string();
+        if cmd.is_empty() {
+            return Err("No external diff program configured.".to_string());
+        }
+        let command = build_command(&cmd, &[path_a, path_b])?;
+        launch(command, settings.diff_in_terminal, None)
+    })
+    .await
+    .map_err(|e| format!("Error running diff: {}", e))?
 }
 
 #[tauri::command]
-pub(crate) fn run_edit(path: String) -> Result<(), String> {
-    let settings = load_settings();
-    let cmd = settings.edit_command.trim().to_string();
-    if cmd.is_empty() {
-        return Err("No external editor configured.".to_string());
-    }
-    let command = build_command(&cmd, &[path])?;
-    launch(command, settings.edit_in_terminal, None)
+pub(crate) async fn run_edit(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = load_settings();
+        let cmd = settings.edit_command.trim().to_string();
+        if cmd.is_empty() {
+            return Err("No external editor configured.".to_string());
+        }
+        let command = build_command(&cmd, &[path])?;
+        launch(command, settings.edit_in_terminal, None)
+    })
+    .await
+    .map_err(|e| format!("Error running editor: {}", e))?
 }
 
 #[tauri::command]
-pub(crate) fn run_command(command: String, in_terminal: bool, cwd: String) -> Result<(), String> {
-    let command = build_command(&command, &[])?;
-    let dir = PathBuf::from(cwd);
-    launch(command, in_terminal, Some(&dir))
+pub(crate) async fn run_command(
+    command: String,
+    in_terminal: bool,
+    cwd: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let command = build_command(&command, &[])?;
+        let dir = PathBuf::from(cwd);
+        launch(command, in_terminal, Some(&dir))
+    })
+    .await
+    .map_err(|e| format!("Error running command: {}", e))?
 }

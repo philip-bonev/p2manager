@@ -81,52 +81,59 @@ fn is_hidden(path: &Path) -> bool {
 }
 
 #[tauri::command]
-pub(crate) fn list_dir(path: String) -> Result<DirListing, String> {
-    let dir = PathBuf::from(&path);
-    if !dir.is_dir() {
-        return Err(format!("Not a directory: {}", path));
-    }
-    let show_hidden = load_settings().show_hidden;
-    let mut items = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| format!("Error reading {}: {}", path, e))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let p = entry.path();
-        if !show_hidden && is_hidden(&p) {
-            continue;
+pub(crate) async fn list_dir(path: String) -> Result<DirListing, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = PathBuf::from(&path);
+        if !dir.is_dir() {
+            return Err(format!("Not a directory: {}", path));
         }
-        match entry_from_path(&p) {
-            Ok(fe) => items.push(fe),
-            Err(_) => continue,
+        let show_hidden = load_settings().show_hidden;
+        let mut items = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(|e| format!("Error reading {}: {}", path, e))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let p = entry.path();
+            if !show_hidden && is_hidden(&p) {
+                continue;
+            }
+            match entry_from_path(&p) {
+                Ok(fe) => items.push(fe),
+                Err(_) => continue,
+            }
         }
-    }
-    items.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    let parent = dir.parent().map(|p| p.to_string_lossy().to_string());
-    Ok(DirListing {
-        path: dir.to_string_lossy().to_string(),
-        parent,
-        items,
+        items.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        let parent = dir.parent().map(|p| p.to_string_lossy().to_string());
+        Ok(DirListing {
+            path: dir.to_string_lossy().to_string(),
+            parent,
+            items,
+        })
     })
+    .await
+    .map_err(|e| format!("Error listing directory: {}", e))?
 }
 
 #[tauri::command]
-pub(crate) fn make_dir(parent: String, name: String) -> Result<(), String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("Folder name cannot be empty.".to_string());
-    }
-    if name.contains('/') || name.contains('\\') {
-        return Err("Name contains invalid characters.".to_string());
-    }
-    let path = PathBuf::from(&parent).join(name);
-    if path.exists() {
-        return Err(format!("\"{}\" already exists.", name));
-    }
-    fs::create_dir(&path).map_err(|e| format!("Error creating folder \"{}\": {}", name, e))?;
-    Ok(())
+pub(crate) async fn make_dir(parent: String, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return Err("Folder name cannot be empty.".to_string());
+        }
+        if name.contains('/') || name.contains('\\') {
+            return Err("Name contains invalid characters.".to_string());
+        }
+        let path = PathBuf::from(&parent).join(&name);
+        if path.exists() {
+            return Err(format!("\"{}\" already exists.", name));
+        }
+        fs::create_dir(&path).map_err(|e| format!("Error creating folder \"{}\": {}", name, e))
+    })
+    .await
+    .map_err(|e| format!("Error creating folder: {}", e))?
 }
 
 #[tauri::command]
@@ -156,13 +163,17 @@ pub(crate) async fn rename_path(path: String, new_name: String) -> Result<String
 }
 
 #[tauri::command]
-pub(crate) fn delete_path(path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    let meta = fs::metadata(&p).map_err(|e| format!("Error reading {}: {}", path, e))?;
-    let result = if meta.is_dir() {
-        fs::remove_dir_all(&p)
-    } else {
-        fs::remove_file(&p)
-    };
-    result.map_err(|e| format!("Error deleting {}: {}", path, e))
+pub(crate) async fn delete_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&path);
+        let meta = fs::metadata(&p).map_err(|e| format!("Error reading {}: {}", path, e))?;
+        let result = if meta.is_dir() {
+            fs::remove_dir_all(&p)
+        } else {
+            fs::remove_file(&p)
+        };
+        result.map_err(|e| format!("Error deleting {}: {}", path, e))
+    })
+    .await
+    .map_err(|e| format!("Error deleting: {}", e))?
 }

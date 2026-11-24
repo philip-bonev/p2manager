@@ -32,35 +32,39 @@ pub(crate) struct FileInfo {
 }
 
 #[tauri::command]
-pub(crate) fn path_info(path: String) -> Result<FileInfo, String> {
-    let p = PathBuf::from(&path);
-    let meta = fs::metadata(&p).map_err(|e| format!("Error reading {}: {}", path, e))?;
-    #[cfg(unix)]
-    let permissions = {
-        use std::os::unix::fs::PermissionsExt;
-        format!("{:o}", meta.permissions().mode())
-    };
-    #[cfg(not(unix))]
-    let permissions = if meta.permissions().readonly() {
-        "readonly".into()
-    } else {
-        "read/write".into()
-    };
-    Ok(FileInfo {
-        name: p
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| p.to_string_lossy().to_string()),
-        path,
-        is_dir: meta.is_dir(),
-        size: meta.len(),
-        modified: modified_secs(&meta),
-        created: meta
-            .created()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-        permissions,
+pub(crate) async fn path_info(path: String) -> Result<FileInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&path);
+        let meta = fs::metadata(&p).map_err(|e| format!("Error reading {}: {}", path, e))?;
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            format!("{:o}", meta.permissions().mode())
+        };
+        #[cfg(not(unix))]
+        let permissions = if meta.permissions().readonly() {
+            "readonly".into()
+        } else {
+            "read/write".into()
+        };
+        Ok(FileInfo {
+            name: p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| p.to_string_lossy().to_string()),
+            path,
+            is_dir: meta.is_dir(),
+            size: meta.len(),
+            modified: modified_secs(&meta),
+            created: meta
+                .created()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            permissions,
+        })
     })
+    .await
+    .map_err(|e| format!("Error reading file info: {}", e))?
 }

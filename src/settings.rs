@@ -124,157 +124,144 @@ pub(crate) fn save_settings(settings: &AppSettings) -> Result<(), String> {
     fs::rename(&tmp, &path).map_err(|e| format!("Error writing settings: {}", e))
 }
 
-#[tauri::command]
-pub(crate) fn get_appearance() -> Result<AppSettings, String> {
-    Ok(load_settings())
+async fn read_settings() -> Result<AppSettings, String> {
+    tauri::async_runtime::spawn_blocking(load_settings)
+        .await
+        .map_err(|e| format!("Error reading settings: {}", e))
+}
+
+async fn update_settings<F>(app: tauri::AppHandle, f: F) -> Result<AppSettings, String>
+where
+    F: FnOnce(&mut AppSettings) + Send + 'static,
+{
+    let updated = tauri::async_runtime::spawn_blocking(move || -> Result<AppSettings, String> {
+        let mut settings = load_settings();
+        f(&mut settings);
+        save_settings(&settings)?;
+        Ok(settings)
+    })
+    .await
+    .map_err(|e| format!("Error saving settings: {}", e))??;
+    let _ = app.emit("appearance-changed", ());
+    Ok(updated)
 }
 
 #[tauri::command]
-pub(crate) fn set_theme(theme: String, app: tauri::AppHandle) -> Result<AppSettings, String> {
+pub(crate) async fn get_appearance() -> Result<AppSettings, String> {
+    read_settings().await
+}
+
+#[tauri::command]
+pub(crate) async fn set_theme(theme: String, app: tauri::AppHandle) -> Result<AppSettings, String> {
     if !["system", "light", "dark"].contains(&theme.as_str()) {
         return Err("Invalid theme.".to_string());
     }
-    let mut settings = load_settings();
-    settings.theme = theme;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.theme = theme).await
 }
 
 #[tauri::command]
-pub(crate) fn set_font(font: String, app: tauri::AppHandle) -> Result<AppSettings, String> {
+pub(crate) async fn set_font(font: String, app: tauri::AppHandle) -> Result<AppSettings, String> {
     if !["default", "monospace", "serif", "sans"].contains(&font.as_str()) {
         return Err("Invalid font.".to_string());
     }
-    let mut settings = load_settings();
-    settings.font = font;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.font = font).await
 }
 
 #[tauri::command]
-pub(crate) fn set_font_size(font_size: u32, app: tauri::AppHandle) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.font_size = font_size.clamp(10, 28);
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+pub(crate) async fn set_font_size(
+    font_size: u32,
+    app: tauri::AppHandle,
+) -> Result<AppSettings, String> {
+    update_settings(app, move |s| s.font_size = font_size.clamp(10, 28)).await
 }
 
 #[tauri::command]
-pub(crate) fn set_diff_command(
+pub(crate) async fn set_diff_command(
     command: String,
     app: tauri::AppHandle,
 ) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.diff_command = command;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.diff_command = command).await
 }
 
 #[tauri::command]
-pub(crate) fn set_diff_in_terminal(
+pub(crate) async fn set_diff_in_terminal(
     in_terminal: bool,
     app: tauri::AppHandle,
 ) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.diff_in_terminal = in_terminal;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.diff_in_terminal = in_terminal).await
 }
 
 #[tauri::command]
-pub(crate) fn get_favorites() -> Result<Vec<String>, String> {
-    Ok(load_settings().favorites)
+pub(crate) async fn get_favorites() -> Result<Vec<String>, String> {
+    Ok(read_settings().await?.favorites)
 }
 
 #[tauri::command]
-pub(crate) fn set_favorites(
+pub(crate) async fn set_favorites(
     favorites: Vec<String>,
     app: tauri::AppHandle,
 ) -> Result<Vec<String>, String> {
-    let mut settings = load_settings();
-    settings.favorites = favorites;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings.favorites)
+    Ok(update_settings(app, move |s| s.favorites = favorites)
+        .await?
+        .favorites)
 }
 
 #[tauri::command]
-pub(crate) fn get_fav_apps() -> Result<Vec<String>, String> {
-    Ok(load_settings().fav_apps)
+pub(crate) async fn get_fav_apps() -> Result<Vec<String>, String> {
+    Ok(read_settings().await?.fav_apps)
 }
 
 #[tauri::command]
-pub(crate) fn set_fav_apps(
+pub(crate) async fn set_fav_apps(
     fav_apps: Vec<String>,
     app: tauri::AppHandle,
 ) -> Result<Vec<String>, String> {
-    let mut settings = load_settings();
-    settings.fav_apps = fav_apps;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings.fav_apps)
+    Ok(update_settings(app, move |s| s.fav_apps = fav_apps)
+        .await?
+        .fav_apps)
 }
 
 #[tauri::command]
-pub(crate) fn set_edit_command(
+pub(crate) async fn set_edit_command(
     command: String,
     app: tauri::AppHandle,
 ) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.edit_command = command;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.edit_command = command).await
 }
 
 #[tauri::command]
-pub(crate) fn set_edit_in_terminal(
+pub(crate) async fn set_edit_in_terminal(
     in_terminal: bool,
     app: tauri::AppHandle,
 ) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.edit_in_terminal = in_terminal;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.edit_in_terminal = in_terminal).await
 }
 
 #[tauri::command]
-pub(crate) fn set_show_hidden(
+pub(crate) async fn set_show_hidden(
     show_hidden: bool,
     app: tauri::AppHandle,
 ) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.show_hidden = show_hidden;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.show_hidden = show_hidden).await
 }
 
 #[tauri::command]
-pub(crate) fn set_fuzzy_search(
+pub(crate) async fn set_fuzzy_search(
     fuzzy_search: bool,
     app: tauri::AppHandle,
 ) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.fuzzy_search = fuzzy_search;
-    save_settings(&settings)?;
-    let _ = app.emit("appearance-changed", ());
-    Ok(settings)
+    update_settings(app, move |s| s.fuzzy_search = fuzzy_search).await
 }
 
 #[tauri::command]
-pub(crate) fn set_column_widths(
-    column_widths: ColumnWidths,
-    _app: tauri::AppHandle,
-) -> Result<AppSettings, String> {
-    let mut settings = load_settings();
-    settings.column_widths = column_widths;
-    save_settings(&settings)?;
-    Ok(settings)
+pub(crate) async fn set_column_widths(column_widths: ColumnWidths) -> Result<AppSettings, String> {
+    // No appearance-changed event: the main window applies the returned value.
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut settings = load_settings();
+        settings.column_widths = column_widths;
+        save_settings(&settings)?;
+        Ok(settings)
+    })
+    .await
+    .map_err(|e| format!("Error saving settings: {}", e))?
 }

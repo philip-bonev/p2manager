@@ -19,9 +19,13 @@ use crate::settings::{load_settings, save_settings};
 use crate::state::AppState;
 
 #[tauri::command]
-pub(crate) fn quit_app(app: tauri::AppHandle) {
-    save_window_geometry(&app);
+pub(crate) async fn quit_app(app: tauri::AppHandle) -> Result<(), String> {
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || save_window_geometry(&app2))
+        .await
+        .map_err(|e| format!("Error saving settings: {}", e))?;
     app.exit(0);
+    Ok(())
 }
 
 pub(crate) fn save_window_geometry(app: &tauri::AppHandle) {

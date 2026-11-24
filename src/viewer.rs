@@ -26,19 +26,23 @@ static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
 static SYNTAX_THEMES: OnceLock<ThemeSet> = OnceLock::new();
 
 #[tauri::command]
-pub(crate) fn read_text_file(path: String) -> Result<String, String> {
-    use std::io::Read;
-    let file = fs::File::open(Path::new(&path))
-        .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
-    let mut buf = Vec::new();
-    // Only read up to the cap so a huge file cannot exhaust memory.
-    file.take(1_000_000)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
-    if buf.len() == 1_000_000 {
-        buf.truncate(trim_incomplete_utf8(&buf));
-    }
-    Ok(String::from_utf8_lossy(&buf).to_string())
+pub(crate) async fn read_text_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        let file = fs::File::open(Path::new(&path))
+            .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
+        let mut buf = Vec::new();
+        // Only read up to the cap so a huge file cannot exhaust memory.
+        file.take(1_000_000)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
+        if buf.len() == 1_000_000 {
+            buf.truncate(trim_incomplete_utf8(&buf));
+        }
+        Ok(String::from_utf8_lossy(&buf).to_string())
+    })
+    .await
+    .map_err(|e| format!("Error reading file: {}", e))?
 }
 
 #[derive(Serialize)]
@@ -81,44 +85,52 @@ fn trim_incomplete_utf8(buf: &[u8]) -> usize {
 const MAX_CHUNK: u64 = 8 * 1024 * 1024;
 
 #[tauri::command]
-pub(crate) fn read_file_chunk(path: String, offset: u64, limit: u64) -> Result<FileChunk, String> {
-    let meta =
-        fs::metadata(Path::new(&path)).map_err(|e| format!("Cannot read file {}: {}", path, e))?;
-    let file_size = meta.len();
-    if offset >= file_size {
-        return Ok(FileChunk {
-            text: String::new(),
-            bytes_read: 0,
-        });
-    }
-    let end = offset.saturating_add(limit.min(MAX_CHUNK)).min(file_size);
-    let at_end = end >= file_size;
-    let len = (end - offset) as usize;
-    let mut buf = vec![0u8; len];
-    let mut f = fs::File::open(Path::new(&path))
-        .map_err(|e| format!("Cannot open file {}: {}", path, e))?;
-    use std::io::{Read, Seek, SeekFrom};
-    f.seek(SeekFrom::Start(offset))
-        .map_err(|e| format!("Error seeking: {}", e))?;
-    // Read up to len bytes; the file may have shrunk since the metadata call.
-    let mut filled = 0;
-    while filled < len {
-        match f.read(&mut buf[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(e) => return Err(format!("Error reading: {}", e)),
+pub(crate) async fn read_file_chunk(
+    path: String,
+    offset: u64,
+    limit: u64,
+) -> Result<FileChunk, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let meta = fs::metadata(Path::new(&path))
+            .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
+        let file_size = meta.len();
+        if offset >= file_size {
+            return Ok(FileChunk {
+                text: String::new(),
+                bytes_read: 0,
+            });
         }
-    }
-    // Only trim interior chunk seams; at end of file the remaining bytes are
-    // passed through the lossy conversion as-is.
-    if !at_end {
-        filled = trim_incomplete_utf8(&buf[..filled]);
-    }
-    buf.truncate(filled);
-    Ok(FileChunk {
-        text: String::from_utf8_lossy(&buf).to_string(),
-        bytes_read: filled as u64,
+        let end = offset.saturating_add(limit.min(MAX_CHUNK)).min(file_size);
+        let at_end = end >= file_size;
+        let len = (end - offset) as usize;
+        let mut buf = vec![0u8; len];
+        let mut f = fs::File::open(Path::new(&path))
+            .map_err(|e| format!("Cannot open file {}: {}", path, e))?;
+        use std::io::{Read, Seek, SeekFrom};
+        f.seek(SeekFrom::Start(offset))
+            .map_err(|e| format!("Error seeking: {}", e))?;
+        // Read up to len bytes; the file may have shrunk since the metadata call.
+        let mut filled = 0;
+        while filled < len {
+            match f.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) => return Err(format!("Error reading: {}", e)),
+            }
+        }
+        // Only trim interior chunk seams; at end of file the remaining bytes are
+        // passed through the lossy conversion as-is.
+        if !at_end {
+            filled = trim_incomplete_utf8(&buf[..filled]);
+        }
+        buf.truncate(filled);
+        Ok(FileChunk {
+            text: String::from_utf8_lossy(&buf).to_string(),
+            bytes_read: filled as u64,
+        })
     })
+    .await
+    .map_err(|e| format!("Error reading file: {}", e))?
 }
 
 #[tauri::command]

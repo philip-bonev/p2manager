@@ -271,14 +271,13 @@ pub(crate) async fn delete_path_progress(
     paths: Vec<String>,
     id: String,
 ) -> Result<(), String> {
-    let total: u64 = paths.iter().map(|p| count_entries(&PathBuf::from(p))).sum();
     let cancel = register_cancel(&app, &id);
     let app2 = app.clone();
     let id2 = id.clone();
-    let paths2 = paths.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let total: u64 = paths.iter().map(|p| count_entries(&PathBuf::from(p))).sum();
         let mut counter = 0u64;
-        for p in &paths2 {
+        for p in &paths {
             let path = PathBuf::from(p);
             delete_recursive_progress(&path, &app2, &id2, &mut counter, total, &cancel)?;
         }
