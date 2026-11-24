@@ -49,6 +49,16 @@ pub fn run() {
                 if let (Some(x), Some(y)) = (settings.x, settings.y) {
                     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
                 }
+                // Seed the tracked geometry so it can be saved even when the
+                // window is never moved or resized during the session.
+                let state = app.state::<AppState>();
+                let mut geo = state.geometry.lock().unwrap();
+                if let Ok(size) = window.inner_size() {
+                    geo.size = Some((size.width, size.height));
+                }
+                if let Ok(position) = window.outer_position() {
+                    geo.position = Some((position.x, position.y));
+                }
             }
             Ok(())
         })

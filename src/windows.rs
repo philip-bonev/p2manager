@@ -29,23 +29,25 @@ pub(crate) async fn quit_app(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 pub(crate) fn save_window_geometry(app: &tauri::AppHandle) {
-    let window = match app.get_webview_window("main") {
-        Some(window) => window,
-        None => return,
-    };
-
     let state = app.state::<AppState>();
     let geometry = state.geometry.lock().unwrap();
-    let size = window
-        .inner_size()
-        .ok()
-        .map(|size| (size.width, size.height))
-        .or(geometry.size);
-    let position = window
-        .outer_position()
-        .ok()
-        .map(|position| (position.x, position.y))
-        .or(geometry.position);
+    // When the main window is already gone (exit via the close button), fall
+    // back to the geometry tracked from the Resized/Moved events.
+    let (size, position) = match app.get_webview_window("main") {
+        Some(window) => (
+            window
+                .inner_size()
+                .ok()
+                .map(|size| (size.width, size.height))
+                .or(geometry.size),
+            window
+                .outer_position()
+                .ok()
+                .map(|position| (position.x, position.y))
+                .or(geometry.position),
+        ),
+        None => (geometry.size, geometry.position),
+    };
     drop(geometry);
 
     let mut settings = load_settings();
