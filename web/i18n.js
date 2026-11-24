@@ -515,8 +515,8 @@ export function applyStatic(scope = document) {
       nodes[0].textContent = txt;
       for (let i = 1; i < nodes.length; i++) nodes[i].textContent = "";
     }
-    if (el.hasAttribute("data-i18n-title")) {
-      el.title = t(el.dataset.i18nTitle);
-    }
+  });
+  scope.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
   });
 }
