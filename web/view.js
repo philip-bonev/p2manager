@@ -110,7 +110,13 @@ function syntaxExtensionForPath(path) {
 
 async function highlightCodeText(state) {
   const sourceText = state.text;
-  if (sourceText.length > 2 * 1024 * 1024) {
+  // The backend limit is 2 MiB of UTF-8 bytes; measure the same way here so
+  // the error is localized. Strings up to 512K UTF-16 units always fit.
+  const utf8Bytes =
+    sourceText.length <= 512 * 1024
+      ? sourceText.length
+      : new TextEncoder().encode(sourceText).length;
+  if (utf8Bytes > 2 * 1024 * 1024) {
     state.syntaxExtension = null;
     state.highlightedText = null;
     hint.textContent = t("view.syntaxLimit");
