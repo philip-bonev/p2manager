@@ -98,7 +98,15 @@ fn settings_path() -> PathBuf {
 pub(crate) fn load_settings() -> AppSettings {
     let path = settings_path();
     match fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
+        Ok(content) => match serde_json::from_str(&content) {
+            Ok(settings) => settings,
+            Err(_) => {
+                // Keep the unreadable file for manual recovery instead of
+                // letting the next save overwrite it with defaults.
+                let _ = fs::rename(&path, path.with_extension("json.bak"));
+                AppSettings::default()
+            }
+        },
         Err(_) => AppSettings::default(),
     }
 }
@@ -109,7 +117,11 @@ pub(crate) fn save_settings(settings: &AppSettings) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("Error writing settings: {}", e))?;
     }
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| format!("Error writing settings: {}", e))
+    // Write to a temporary file and rename it over the config so a crash
+    // mid-write cannot leave a truncated, unreadable config behind.
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| format!("Error writing settings: {}", e))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("Error writing settings: {}", e))
 }
 
 #[tauri::command]
