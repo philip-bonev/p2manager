@@ -193,15 +193,17 @@ async function loadFile(path) {
   try {
     const info = await invoke("path_info", { path }).catch(() => null);
     if (requestId !== loadId) return;
-    const fileSize = info ? info.size : 0;
+    // Unknown size (-1) disables the size check; empty reads stop the loading.
+    const fileSize = info ? info.size : -1;
     const firstChunk = await invoke("read_file_chunk", { path, offset: 0, limit: VIEW_CHUNK });
     if (requestId !== loadId) return;
     const syntaxExtension = syntaxExtensionForPath(path);
     viewState = {
       path,
       fileSize,
-      loaded: firstChunk.length,
-      text: firstChunk,
+      loaded: firstChunk.bytesRead,
+      done: firstChunk.bytesRead === 0,
+      text: firstChunk.text,
       syntaxExtension,
       highlightedText: null,
       highlightedTheme: null,
@@ -223,7 +225,8 @@ pre.addEventListener("scroll", async () => {
   if (!viewState || loading) return;
   const state = viewState;
   const nearBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 200;
-  if (!nearBottom || state.loaded >= state.fileSize) return;
+  const fullyLoaded = state.fileSize >= 0 && state.loaded >= state.fileSize;
+  if (!nearBottom || state.done || fullyLoaded) return;
   loading = true;
   try {
     const chunk = await invoke("read_file_chunk", {
@@ -232,11 +235,13 @@ pre.addEventListener("scroll", async () => {
       limit: VIEW_CHUNK,
     });
     if (viewState !== state) return;
-    if (chunk.length > 0) {
-      state.text += chunk;
-      state.loaded += chunk.length;
+    if (chunk.bytesRead > 0) {
+      state.text += chunk.text;
+      state.loaded += chunk.bytesRead;
       renderViewerText();
       if (state.syntaxExtension !== null) highlightCodeText(state);
+    } else {
+      state.done = true;
     }
   } catch (err) {
     if (viewState === state) hint.textContent = String(err);

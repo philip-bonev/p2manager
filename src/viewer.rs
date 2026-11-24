@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -34,20 +35,64 @@ pub(crate) fn read_text_file(path: String) -> Result<String, String> {
     file.take(1_000_000)
         .read_to_end(&mut buf)
         .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
+    if buf.len() == 1_000_000 {
+        buf.truncate(trim_incomplete_utf8(&buf));
+    }
     Ok(String::from_utf8_lossy(&buf).to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FileChunk {
+    text: String,
+    bytes_read: u64,
+}
+
+/// Returns the length of buf without a trailing partial UTF-8 sequence, so a
+/// chunk cut in the middle of a character defers those bytes to the next read
+/// instead of rendering them as replacement characters.
+fn trim_incomplete_utf8(buf: &[u8]) -> usize {
+    let len = buf.len();
+    for i in 1..=usize::min(4, len) {
+        let b = buf[len - i];
+        if b < 0x80 {
+            // ASCII byte: everything up to the end is complete.
+            return len;
+        }
+        if b >= 0xC0 {
+            // Start of a multi-byte sequence; drop it when its bytes span
+            // past the end of the chunk so the next chunk reads it whole.
+            let expected = if (0xF0..=0xF7).contains(&b) {
+                4
+            } else if (0xE0..=0xEF).contains(&b) {
+                3
+            } else if (0xC0..=0xDF).contains(&b) {
+                2
+            } else {
+                1 // 0xF8..0xFF: never valid, keep for lossy conversion
+            };
+            return if expected > i { len - i } else { len };
+        }
+        // Continuation byte (0x80..0xBF): keep scanning backwards.
+    }
+    len
 }
 
 const MAX_CHUNK: u64 = 8 * 1024 * 1024;
 
 #[tauri::command]
-pub(crate) fn read_file_chunk(path: String, offset: u64, limit: u64) -> Result<String, String> {
+pub(crate) fn read_file_chunk(path: String, offset: u64, limit: u64) -> Result<FileChunk, String> {
     let meta =
         fs::metadata(Path::new(&path)).map_err(|e| format!("Cannot read file {}: {}", path, e))?;
     let file_size = meta.len();
     if offset >= file_size {
-        return Ok(String::new());
+        return Ok(FileChunk {
+            text: String::new(),
+            bytes_read: 0,
+        });
     }
     let end = offset.saturating_add(limit.min(MAX_CHUNK)).min(file_size);
+    let at_end = end >= file_size;
     let len = (end - offset) as usize;
     let mut buf = vec![0u8; len];
     let mut f = fs::File::open(Path::new(&path))
@@ -64,8 +109,16 @@ pub(crate) fn read_file_chunk(path: String, offset: u64, limit: u64) -> Result<S
             Err(e) => return Err(format!("Error reading: {}", e)),
         }
     }
+    // Only trim interior chunk seams; at end of file the remaining bytes are
+    // passed through the lossy conversion as-is.
+    if !at_end {
+        filled = trim_incomplete_utf8(&buf[..filled]);
+    }
     buf.truncate(filled);
-    Ok(String::from_utf8_lossy(&buf).to_string())
+    Ok(FileChunk {
+        text: String::from_utf8_lossy(&buf).to_string(),
+        bytes_read: filled as u64,
+    })
 }
 
 #[tauri::command]
@@ -186,7 +239,7 @@ pub(crate) async fn highlight_code_text(
 
 #[cfg(test)]
 mod syntax_highlighting_tests {
-    use super::highlight_syntax_text;
+    use super::{highlight_syntax_text, trim_incomplete_utf8};
 
     #[test]
     fn bundled_syntaxes_cover_requested_file_formats() {
@@ -210,5 +263,19 @@ mod syntax_highlighting_tests {
                 .iter()
                 .all(|line| !line.contains('\n') && !line.contains('\r'))
         );
+    }
+
+    #[test]
+    fn trim_incomplete_utf8_only_drops_partial_tail_sequences() {
+        assert_eq!(trim_incomplete_utf8(b""), 0);
+        assert_eq!(trim_incomplete_utf8(b"abc"), 3);
+        assert_eq!(trim_incomplete_utf8(b"ab\xD0"), 2);
+        assert_eq!(trim_incomplete_utf8(b"ab\xD0\x80"), 4);
+        assert_eq!(trim_incomplete_utf8(b"\xE0\xA0"), 0);
+        assert_eq!(trim_incomplete_utf8(b"\xE0\xA0\xA0"), 3);
+        assert_eq!(trim_incomplete_utf8(b"abc\xF0\x9F\x98"), 3);
+        assert_eq!(trim_incomplete_utf8(b"abc\xF0\x9F\x98\x80"), 7);
+        assert_eq!(trim_incomplete_utf8(b"\x80"), 1);
+        assert_eq!(trim_incomplete_utf8(b"\xFF"), 1);
     }
 }
