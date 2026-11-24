@@ -570,7 +570,6 @@ function openRow(side, idx, forceEnter) {
   const e = row.entry;
   const full = `${s.path.replace(/\/$/, "")}/${e.name}`;
   if (e.isDir) {
-    const isMac = navigator.userAgent.toLowerCase().includes("mac");
     if (!forceEnter && isMac && e.name.toLowerCase().endsWith(".app")) {
       invoke("open_path", { path: full }).catch((err) =>
         alertModal(t("err.title"), String(err))
@@ -1951,39 +1950,40 @@ document.addEventListener("keydown", (ev) => {
   }
 
   const side = activeSide;
-  if (ev.ctrlKey && ev.key.toLowerCase() === "u") {
+  const mod = isMac ? ev.metaKey : ev.ctrlKey;
+  if (mod && ev.key.toLowerCase() === "u") {
     ev.preventDefault();
     swapPanels();
     return;
   }
-  if (ev.ctrlKey && ev.key === "ArrowRight") {
+  if (mod && ev.key === "ArrowRight") {
     ev.preventDefault();
     openSelectedIn("left", "right");
     return;
   }
-  if (ev.ctrlKey && ev.key === "ArrowLeft") {
+  if (mod && ev.key === "ArrowLeft") {
     ev.preventDefault();
     openSelectedIn("right", "left");
     return;
   }
-  if (ev.ctrlKey && ev.key === "ArrowDown") {
+  if (mod && ev.key === "ArrowDown") {
     ev.preventDefault();
     changeFolderModal();
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "r") {
+  if (mod && ev.key.toLowerCase() === "r") {
     ev.preventDefault();
     runCommandModal();
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "d") {
+  if (mod && ev.key.toLowerCase() === "d") {
     ev.preventDefault();
     favoritesModal().then((p) => {
       if (p) loadDir(activeSide, p);
     });
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "s") {
+  if (mod && ev.key.toLowerCase() === "s") {
     ev.preventDefault();
     favAppsModal().then((appPath) => {
       if (!appPath) return;
@@ -1999,27 +1999,27 @@ document.addEventListener("keydown", (ev) => {
     });
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "a") {
+  if (mod && ev.key.toLowerCase() === "a") {
     ev.preventDefault();
     selectAll(side);
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "c") {
+  if (mod && ev.key.toLowerCase() === "c") {
     ev.preventDefault();
     copyToClipboard(false);
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "x") {
+  if (mod && ev.key.toLowerCase() === "x") {
     ev.preventDefault();
     copyToClipboard(true);
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "v") {
+  if (mod && ev.key.toLowerCase() === "v") {
     ev.preventDefault();
     pasteFromClipboard();
     return;
   }
-  if (ev.ctrlKey && ev.key === "PageDown") {
+  if (mod && ev.key === "PageDown") {
     ev.preventDefault();
     openRow(side, getActive().selected, true);
     return;
