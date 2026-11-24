@@ -101,6 +101,14 @@ pub(crate) struct CopyProgress {
     copied: u64,
     total: u64,
     path: String,
+    target_copied: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TransferResult {
+    path: String,
+    copied: u64,
 }
 
 fn copy_file_progress(
@@ -109,6 +117,7 @@ fn copy_file_progress(
     app: &tauri::AppHandle,
     id: &str,
     cancel: &AtomicBool,
+    target_copied: &mut u64,
 ) -> Result<(), String> {
     let total = fs::metadata(src)
         .map_err(|e| format!("Error reading {}: {}", src.display(), e))?
@@ -135,6 +144,7 @@ fn copy_file_progress(
             .write_all(&buf[..n])
             .map_err(|e| format!("Error writing to {}: {}", dst.display(), e))?;
         copied += n as u64;
+        *target_copied += n as u64;
         if let Some(state) = app.try_state::<AppState>() {
             state.progress.lock().unwrap().insert(
                 id.to_string(),
@@ -143,6 +153,7 @@ fn copy_file_progress(
                     copied,
                     total,
                     path: src.to_string_lossy().to_string(),
+                    target_copied: *target_copied,
                 })
                 .unwrap_or_default(),
             );
@@ -157,6 +168,7 @@ fn copy_recursive_progress(
     app: &tauri::AppHandle,
     id: &str,
     cancel: &AtomicBool,
+    target_copied: &mut u64,
 ) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("CANCELLED".to_string());
@@ -171,10 +183,17 @@ fn copy_recursive_progress(
             fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
         {
             let entry = entry.map_err(|e| e.to_string())?;
-            copy_recursive_progress(&entry.path(), &dst.join(entry.file_name()), app, id, cancel)?;
+            copy_recursive_progress(
+                &entry.path(),
+                &dst.join(entry.file_name()),
+                app,
+                id,
+                cancel,
+                target_copied,
+            )?;
         }
     } else {
-        copy_file_progress(src, dst, app, id, cancel)?;
+        copy_file_progress(src, dst, app, id, cancel, target_copied)?;
     }
     Ok(())
 }
@@ -444,7 +463,7 @@ pub(crate) async fn copy_path_progress(
     src: String,
     dst_dir: String,
     id: String,
-) -> Result<String, String> {
+) -> Result<TransferResult, String> {
     let src_path = PathBuf::from(&src);
     let dst_path = PathBuf::from(&dst_dir);
     if !dst_path.is_dir() {
@@ -471,14 +490,19 @@ pub(crate) async fn copy_path_progress(
     let src2 = src_path.clone();
     let dest2 = dest.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel)
+        let mut copied = 0u64;
+        copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel, &mut copied)?;
+        Ok(copied)
     })
     .await
     .map_err(|e| format!("Error copying: {}", e))?;
     unregister_cancel(&app, &id);
     unregister_progress(&app, &id);
     match result {
-        Ok(_) => Ok(dest.to_string_lossy().to_string()),
+        Ok(copied) => Ok(TransferResult {
+            path: dest.to_string_lossy().to_string(),
+            copied,
+        }),
         Err(e) => {
             if e == "CANCELLED" {
                 cleanup_partial(&dest);
@@ -495,7 +519,7 @@ pub(crate) async fn move_path_progress(
     src: String,
     dst_dir: String,
     id: String,
-) -> Result<String, String> {
+) -> Result<TransferResult, String> {
     let src_path = PathBuf::from(&src);
     let dst_path = PathBuf::from(&dst_dir);
     if !dst_path.is_dir() {
@@ -522,19 +546,23 @@ pub(crate) async fn move_path_progress(
     let src2 = src_path.clone();
     let dest2 = dest.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut copied = 0u64;
         if fs::rename(&src2, &dest2).is_err() {
-            copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel)?;
+            copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel, &mut copied)?;
             remove_source(&src2)
                 .map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
         }
-        Ok(())
+        Ok(copied)
     })
     .await
     .map_err(|e| format!("Error moving: {}", e))?;
     unregister_cancel(&app, &id);
     unregister_progress(&app, &id);
     match result {
-        Ok(_) => Ok(dest.to_string_lossy().to_string()),
+        Ok(copied) => Ok(TransferResult {
+            path: dest.to_string_lossy().to_string(),
+            copied,
+        }),
         Err(e) => {
             if e == "CANCELLED" {
                 cleanup_partial(&dest);

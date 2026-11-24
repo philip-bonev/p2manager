@@ -727,6 +727,9 @@ async function copyOrMove(op, externalSources) {
       : `${Date.now()}-${Math.random()}`;
   ctrl = openProgressModal(verb, id);
   progressCtrl = ctrl;
+  // The total is only known when every target is a regular file; for folders
+  // and external clipboard sources entry.size is not the real transfer size.
+  const totalKnown = !externalSources && targets.every((t) => !t.row.entry.isDir);
   const totalBytes = targets.reduce((s, t) => s + (t.row.entry.size || 0), 0);
   const startTime = Date.now();
   let doneBytes = 0;
@@ -734,6 +737,10 @@ async function copyOrMove(op, externalSources) {
   let speed = 0;
   const updateOverall = (extra) => {
     const done = doneBytes + (extra || 0);
+    if (!totalKnown) {
+      ctrl.setOverall(t("copy.overallUnknown", { done: fmtSize(done) }), done, 0);
+      return;
+    }
     const pct = totalBytes > 0 ? Math.round((done / totalBytes) * 100) : 0;
     ctrl.setOverall(
       t("copy.overall", {
@@ -764,7 +771,7 @@ async function copyOrMove(op, externalSources) {
         elapsed: t("copy.elapsed", { v: fmtTime((now - startTime) / 1000) }),
       });
       ctrl.setCurrent(p.path, p.copied, p.total, stats);
-      updateOverall(p.copied);
+      updateOverall(p.targetCopied);
     } catch (err) {}
   }, 150);
   for (let i = 0; i < targets.length; i++) {
@@ -782,24 +789,25 @@ async function copyOrMove(op, externalSources) {
           hard: !!res.values.hard,
         });
       } else if (op === "move") {
-        await invoke("move_path_progress", {
+        const tr = await invoke("move_path_progress", {
           src: target.path,
           dstDir: destPath,
           id,
         });
+        doneBytes += tr.copied || 0;
       } else {
-        await invoke("copy_path_progress", {
+        const tr = await invoke("copy_path_progress", {
           src: target.path,
           dstDir: destPath,
           id,
         });
+        doneBytes += tr.copied || 0;
       }
     } catch (err) {
       if (String(err).includes("CANCELLED")) break;
       firstError = String(err);
       break;
     }
-    doneBytes += target.row.entry.size || 0;
     updateOverall(0);
   }
   if (externalSources && clipboard.isCut) {
