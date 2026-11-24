@@ -399,8 +399,9 @@ pub(crate) async fn move_path(src: String, dst_dir: String) -> Result<String, St
         let dest = resolve_dest(&dst_path, &name);
         match fs::rename(&src_path, &dest) {
             Ok(_) => Ok(dest.to_string_lossy().to_string()),
-            Err(_) => {
-                copy_recursive(&src_path, &dest)?;
+            Err(rename_err) => {
+                copy_recursive(&src_path, &dest)
+                    .map_err(|e| format!("Rename failed ({}); copy failed: {}", rename_err, e))?;
                 remove_source(&src_path)
                     .map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
                 Ok(dest.to_string_lossy().to_string())
@@ -548,10 +549,42 @@ pub(crate) async fn move_path_progress(
     let dest2 = dest.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut copied = 0u64;
-        if fs::rename(&src2, &dest2).is_err() {
-            copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel, &mut copied)?;
+        if let Err(rename_err) = fs::rename(&src2, &dest2) {
+            // Fallback for cross-device moves; keep the rename error in the
+            // message so a failed fallback is still diagnosable.
+            copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel, &mut copied).map_err(
+                |e| {
+                    if e == "CANCELLED" {
+                        e
+                    } else {
+                        format!("Rename failed ({}); copy failed: {}", rename_err, e)
+                    }
+                },
+            )?;
             remove_source(&src2)
                 .map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
+        } else {
+            // The rename transferred the file instantly: report it as fully
+            // done so the progress UI does not sit at zero until the end.
+            if let Ok(meta) = fs::symlink_metadata(&dest2)
+                && !meta.is_dir()
+            {
+                let size = meta.len();
+                copied = size;
+                if let Some(state) = app2.try_state::<AppState>() {
+                    state.progress.lock().unwrap().insert(
+                        id2.to_string(),
+                        serde_json::to_value(CopyProgress {
+                            id: id2.to_string(),
+                            copied: size,
+                            total: size,
+                            path: dest2.to_string_lossy().to_string(),
+                            target_copied: size,
+                        })
+                        .unwrap_or_default(),
+                    );
+                }
+            }
         }
         Ok(copied)
     })
