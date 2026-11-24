@@ -233,11 +233,30 @@ fn run_in_terminal(cmd: std::process::Command, cwd: Option<&Path>) -> Result<(),
 
 #[cfg(target_os = "windows")]
 fn quote_windows(s: &str) -> String {
-    if s.is_empty() || s.contains(' ') || s.contains('"') {
-        format!("\"{}\"", s.replace('"', "\\\""))
-    } else {
-        s.to_string()
+    // Quote per CommandLineToArgvW rules: every token is always quoted so
+    // cmd.exe metacharacters in file names (& | < > ^) stay literal even if an
+    // intermediate shell re-parses the command line.
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for c in s.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(backslashes));
+                backslashes = 0;
+                out.push(c);
+            }
+        }
     }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
 }
 
 #[cfg(target_os = "windows")]
@@ -255,13 +274,18 @@ fn run_in_terminal(cmd: std::process::Command, cwd: Option<&Path>) -> Result<(),
     if wt.spawn().is_ok() {
         return Ok(());
     }
-    let mut start = std::process::Command::new("cmd");
-    start.arg("/C").arg("start").arg("\"\"");
+    // Fallback: spawn directly with a new console window. Deliberately avoids
+    // `cmd /C start`, which would re-parse the file names embedded in cmdline
+    // and allow command injection through cmd.exe metacharacters.
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let mut direct = std::process::Command::new(cmd.get_program());
+    direct.args(cmd.get_args());
     if let Some(dir) = cwd {
-        start.arg("/D").arg(dir);
+        direct.current_dir(dir);
     }
-    start.arg(&cmdline);
-    start
+    direct.creation_flags(CREATE_NEW_CONSOLE);
+    direct
         .spawn()
         .map_err(|e| format!("Error opening terminal: {}", e))?;
     Ok(())
