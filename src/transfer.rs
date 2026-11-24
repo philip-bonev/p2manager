@@ -254,16 +254,12 @@ fn count_entries(path: &Path) -> u64 {
     if is_link_like(&meta) || !meta.is_dir() {
         return 1;
     }
-    let mut count = 0;
+    // Count the directory itself as well so the total matches the number of
+    // entries the recursive delete actually removes.
+    let mut count = 1;
     if let Ok(entries) = fs::read_dir(path) {
         for entry in entries.flatten() {
-            count += 1;
-            if let Ok(child) = fs::symlink_metadata(entry.path())
-                && !is_link_like(&child)
-                && child.is_dir()
-            {
-                count += count_entries(&entry.path());
-            }
+            count += count_entries(&entry.path());
         }
     }
     count
@@ -339,11 +335,13 @@ pub(crate) async fn delete_path_progress(
         }
         Ok(())
     })
-    .await
-    .map_err(|e| format!("Error deleting: {}", e))?;
+    .await;
     unregister_cancel(&app, &id);
     unregister_progress(&app, &id);
-    result
+    match result {
+        Ok(r) => r,
+        Err(e) => Err(format!("Error deleting: {}", e)),
+    }
 }
 
 #[tauri::command]
@@ -494,10 +492,13 @@ pub(crate) async fn copy_path_progress(
         copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel, &mut copied)?;
         Ok(copied)
     })
-    .await
-    .map_err(|e| format!("Error copying: {}", e))?;
+    .await;
     unregister_cancel(&app, &id);
     unregister_progress(&app, &id);
+    let result = match result {
+        Ok(inner) => inner,
+        Err(e) => return Err(format!("Error copying: {}", e)),
+    };
     match result {
         Ok(copied) => Ok(TransferResult {
             path: dest.to_string_lossy().to_string(),
@@ -554,10 +555,13 @@ pub(crate) async fn move_path_progress(
         }
         Ok(copied)
     })
-    .await
-    .map_err(|e| format!("Error moving: {}", e))?;
+    .await;
     unregister_cancel(&app, &id);
     unregister_progress(&app, &id);
+    let result = match result {
+        Ok(inner) => inner,
+        Err(e) => return Err(format!("Error moving: {}", e)),
+    };
     match result {
         Ok(copied) => Ok(TransferResult {
             path: dest.to_string_lossy().to_string(),
@@ -622,14 +626,21 @@ mod symlink_tests {
     }
 
     #[test]
-    fn count_entries_does_not_follow_dir_symlinks() {
+    fn count_entries_includes_dirs_and_does_not_follow_symlinks() {
         let outside = unique_dir("outside");
         fs::write(outside.join("a1"), b"x").unwrap();
         fs::write(outside.join("a2"), b"x").unwrap();
         let root = unique_dir("count");
         fs::write(root.join("b1"), b"x").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
-        assert_eq!(count_entries(&root), 2);
+        // root + b1 + link (the link counts once and is never followed)
+        assert_eq!(count_entries(&root), 3);
+        let nested = root.join("sub");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("c1"), b"x").unwrap();
+        // root + b1 + link + sub + c1
+        assert_eq!(count_entries(&root), 5);
+        assert_eq!(count_entries(&nested), 2);
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&outside).unwrap();
     }
