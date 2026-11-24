@@ -105,6 +105,7 @@ results.addEventListener("dblclick", (ev) => {
 results.addEventListener("mousedown", (ev) => {
   const li = ev.target.closest("li");
   if (!li || li.classList.contains("empty")) return;
+  ev.preventDefault();
   results.querySelectorAll("li").forEach((x) => x.classList.remove("selected"));
   li.classList.add("selected");
 });
@@ -145,12 +146,6 @@ async function doSearch() {
         li.textContent = p;
         li.dataset.path = p;
         if (i === 0) li.classList.add("selected");
-        li.addEventListener("mousedown", (ev) => {
-          ev.preventDefault();
-          results.querySelectorAll("li").forEach((x) => x.classList.remove("selected"));
-          li.classList.add("selected");
-        });
-        li.addEventListener("dblclick", () => chooseResult(i));
         results.appendChild(li);
       });
       hint.textContent = t("searchFiles.resultsCount", { count: found.length });
