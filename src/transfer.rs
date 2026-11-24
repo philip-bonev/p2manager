@@ -173,21 +173,44 @@ pub(crate) struct DeleteProgress {
     path: String,
 }
 
+fn is_link_like(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+fn remove_link(path: &Path) -> Result<(), String> {
+    fs::remove_file(path)
+        .or_else(|_| fs::remove_dir(path))
+        .map_err(|e| format!("Error deleting {}: {}", path.display(), e))
+}
+
 fn count_entries(path: &Path) -> u64 {
-    if path.is_dir() {
-        let mut count = 0;
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
-                count += 1;
-                if entry.path().is_dir() {
-                    count += count_entries(&entry.path());
-                }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 1;
+    };
+    if is_link_like(&meta) || !meta.is_dir() {
+        return 1;
+    }
+    let mut count = 0;
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            count += 1;
+            if let Ok(child) = fs::symlink_metadata(entry.path())
+                && !is_link_like(&child)
+                && child.is_dir()
+            {
+                count += count_entries(&entry.path());
             }
         }
-        count
-    } else {
-        1
     }
+    count
 }
 
 fn report_delete_progress(app: &tauri::AppHandle, id: &str, counter: u64, total: u64, path: &str) {
@@ -214,24 +237,19 @@ fn delete_recursive_progress(
     if cancel.load(Ordering::Relaxed) {
         return Err("CANCELLED".to_string());
     }
-    if path.is_dir() {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("Error reading {}: {}", path.display(), e))?;
+    if is_link_like(&meta) {
+        remove_link(path)?;
+        *counter += 1;
+        report_delete_progress(app, id, *counter, total, &path.to_string_lossy());
+    } else if meta.is_dir() {
         let entries: Vec<_> = fs::read_dir(path)
             .map_err(|e| format!("Error reading {}: {}", path.display(), e))?
             .flatten()
             .collect();
         for entry in entries {
-            let p = entry.path();
-            if p.is_dir() {
-                delete_recursive_progress(&p, app, id, counter, total, cancel)?;
-            } else {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("CANCELLED".to_string());
-                }
-                fs::remove_file(&p)
-                    .map_err(|e| format!("Error deleting {}: {}", p.display(), e))?;
-                *counter += 1;
-                report_delete_progress(app, id, *counter, total, &p.to_string_lossy());
-            }
+            delete_recursive_progress(&entry.path(), app, id, counter, total, cancel)?;
         }
         fs::remove_dir(path).map_err(|e| format!("Error deleting {}: {}", path.display(), e))?;
         *counter += 1;
@@ -519,4 +537,50 @@ pub(crate) fn get_copy_progress(
     Ok(app
         .try_state::<AppState>()
         .and_then(|s| s.progress.lock().unwrap().get(&id).cloned()))
+}
+
+#[cfg(all(test, unix))]
+mod symlink_tests {
+    use super::{count_entries, is_link_like, remove_link};
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("p2m_{}_{}", tag, nanos));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn count_entries_does_not_follow_dir_symlinks() {
+        let outside = unique_dir("outside");
+        fs::write(outside.join("a1"), b"x").unwrap();
+        fs::write(outside.join("a2"), b"x").unwrap();
+        let root = unique_dir("count");
+        fs::write(root.join("b1"), b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        assert_eq!(count_entries(&root), 2);
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn remove_link_deletes_only_the_link() {
+        let outside = unique_dir("outside");
+        fs::write(outside.join("a1"), b"x").unwrap();
+        let root = unique_dir("rm");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let meta = fs::symlink_metadata(&link).unwrap();
+        assert!(is_link_like(&meta));
+        remove_link(&link).unwrap();
+        assert!(!link.exists());
+        assert!(outside.join("a1").exists());
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&outside).unwrap();
+    }
 }
