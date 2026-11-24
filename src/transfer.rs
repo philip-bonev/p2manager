@@ -546,11 +546,18 @@ mod symlink_tests {
     use std::path::PathBuf;
 
     fn unique_dir(tag: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("p2m_{}_{}", tag, nanos));
+        let dir = std::env::temp_dir().join(format!(
+            "p2m_{}_{}_{}",
+            tag,
+            nanos,
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
