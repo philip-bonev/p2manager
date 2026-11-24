@@ -26,15 +26,18 @@ static SYNTAX_THEMES: OnceLock<ThemeSet> = OnceLock::new();
 
 #[tauri::command]
 pub(crate) fn read_text_file(path: String) -> Result<String, String> {
-    let data =
-        fs::read(Path::new(&path)).map_err(|e| format!("Cannot read file {}: {}", path, e))?;
-    let capped = if data.len() > 1_000_000 {
-        &data[..1_000_000]
-    } else {
-        &data[..]
-    };
-    Ok(String::from_utf8_lossy(capped).to_string())
+    use std::io::Read;
+    let file = fs::File::open(Path::new(&path))
+        .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
+    let mut buf = Vec::new();
+    // Only read up to the cap so a huge file cannot exhaust memory.
+    file.take(1_000_000)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Cannot read file {}: {}", path, e))?;
+    Ok(String::from_utf8_lossy(&buf).to_string())
 }
+
+const MAX_CHUNK: u64 = 8 * 1024 * 1024;
 
 #[tauri::command]
 pub(crate) fn read_file_chunk(path: String, offset: u64, limit: u64) -> Result<String, String> {
@@ -44,7 +47,7 @@ pub(crate) fn read_file_chunk(path: String, offset: u64, limit: u64) -> Result<S
     if offset >= file_size {
         return Ok(String::new());
     }
-    let end = std::cmp::min(offset + limit, file_size);
+    let end = offset.saturating_add(limit.min(MAX_CHUNK)).min(file_size);
     let len = (end - offset) as usize;
     let mut buf = vec![0u8; len];
     let mut f = fs::File::open(Path::new(&path))
@@ -52,8 +55,16 @@ pub(crate) fn read_file_chunk(path: String, offset: u64, limit: u64) -> Result<S
     use std::io::{Read, Seek, SeekFrom};
     f.seek(SeekFrom::Start(offset))
         .map_err(|e| format!("Error seeking: {}", e))?;
-    f.read_exact(&mut buf)
-        .map_err(|e| format!("Error reading: {}", e))?;
+    // Read up to len bytes; the file may have shrunk since the metadata call.
+    let mut filled = 0;
+    while filled < len {
+        match f.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) => return Err(format!("Error reading: {}", e)),
+        }
+    }
+    buf.truncate(filled);
     Ok(String::from_utf8_lossy(&buf).to_string())
 }
 
