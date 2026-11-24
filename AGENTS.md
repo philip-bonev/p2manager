@@ -53,10 +53,10 @@
 ## 5. Frontend Key Bindings (F-key bar)
 F1 help (opens the help window), F2 diff (compare files), F3 view (opens the view window with lazy chunked loading), F4 edit, F5 copy, F6 move, F7 new folder, F8 delete, F9 change folder, F10 permissions (opens the POSIX permissions window), F11 rename, F12 info (opens the info window). The toolbar Quit button exits the application. Toolbar: Търсене opens the search window; Настройки opens the settings window. The F5 copy dialog shows hardlink/softlink checkboxes and a progress dialog with two bars (current file + overall).
 
-**Standard clipboard (Ctrl/Cmd):** Ctrl/Cmd+C copy, Ctrl/Cmd+X cut, Ctrl/Cmd+V paste, Ctrl/Cmd+A select all, Ctrl/Cmd+D favorites, Ctrl/Cmd+S fav apps. Ctrl/Cmd+V uses the same `copyOrMove` flow with progress as F5/F6.
-**Navigation:** Ctrl/Cmd+↓ change folder, Ctrl/Cmd+R run command, Ctrl/Cmd+←/→ open dir in other panel, Ctrl/Cmd+U swap panels.
+**Standard clipboard (Ctrl):** Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+A select all, Ctrl+D favorites, Ctrl+S fav apps. Ctrl+V uses the same `copyOrMove` flow with progress as F5/F6.
+**Navigation:** Ctrl+↓ change folder, Ctrl+R run command, Ctrl+←/→ open dir in other panel, Ctrl+U swap panels.
 **Shift selection:** Shift+Click, Shift+ArrowUp/Down, Shift+Home/End — range selection from anchor.
-**Platform modifier:** `isMac` checks `navigator.platform`/`navigator.userAgent`; `mod = isMac ? ev.metaKey : ev.ctrlKey`.
+**Platform modifier:** ALL shortcuts use `ev.ctrlKey` on every platform, including macOS (do NOT switch to `metaKey`/Cmd on Mac). The only platform check is `isMac` (`navigator.platform`/`navigator.userAgent`) for `.app` folder handling.
 
 **IMPORTANT:** When adding or changing key bindings, update BOTH the `help.text` arrays in `web/i18n.js` (bg + en) to reflect the current shortcuts.
 

@@ -2001,40 +2001,39 @@ document.addEventListener("keydown", (ev) => {
   }
 
   const side = activeSide;
-  const mod = isMac ? ev.metaKey : ev.ctrlKey;
-  if (mod && ev.key.toLowerCase() === "u") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "u") {
     ev.preventDefault();
     swapPanels();
     return;
   }
-  if (mod && ev.key === "ArrowRight") {
+  if (ev.ctrlKey && ev.key === "ArrowRight") {
     ev.preventDefault();
     openSelectedIn("left", "right");
     return;
   }
-  if (mod && ev.key === "ArrowLeft") {
+  if (ev.ctrlKey && ev.key === "ArrowLeft") {
     ev.preventDefault();
     openSelectedIn("right", "left");
     return;
   }
-  if (mod && ev.key === "ArrowDown") {
+  if (ev.ctrlKey && ev.key === "ArrowDown") {
     ev.preventDefault();
     changeFolderModal();
     return;
   }
-  if (mod && ev.key.toLowerCase() === "r") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "r") {
     ev.preventDefault();
     runCommandModal();
     return;
   }
-  if (mod && ev.key.toLowerCase() === "d") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "d") {
     ev.preventDefault();
     favoritesModal().then((p) => {
       if (p) loadDir(activeSide, p);
     });
     return;
   }
-  if (mod && ev.key.toLowerCase() === "s") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "s") {
     ev.preventDefault();
     favAppsModal().then((appPath) => {
       if (!appPath) return;
@@ -2050,27 +2049,27 @@ document.addEventListener("keydown", (ev) => {
     });
     return;
   }
-  if (mod && ev.key.toLowerCase() === "a") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "a") {
     ev.preventDefault();
     selectAll(side);
     return;
   }
-  if (mod && ev.key.toLowerCase() === "c") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "c") {
     ev.preventDefault();
     copyToClipboard(false);
     return;
   }
-  if (mod && ev.key.toLowerCase() === "x") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "x") {
     ev.preventDefault();
     copyToClipboard(true);
     return;
   }
-  if (mod && ev.key.toLowerCase() === "v") {
+  if (ev.ctrlKey && ev.key.toLowerCase() === "v") {
     ev.preventDefault();
     pasteFromClipboard();
     return;
   }
-  if (mod && ev.key === "PageDown") {
+  if (ev.ctrlKey && ev.key === "PageDown") {
     ev.preventDefault();
     openRow(side, getActive().selected, true);
     return;

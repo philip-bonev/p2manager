@@ -140,9 +140,9 @@ Note: the frontend directory must stay at `web/` — it is referenced as
 |------|--------|
 | ↑/↓, Enter, Backspace, Tab, Home/End | Navigate, enter directory, switch panels, first/last |
 | Space / `+` / `-` / `*` | Mark, mark by pattern, unmark, invert |
-| Ctrl/Cmd+C / X / V | Clipboard copy / cut / paste (with progress) |
-| Ctrl/Cmd+A / D / S | Select all / favorite folders / favorite apps |
-| Ctrl/Cmd+U / ←/→ / ↓ / R | Swap panels / open in other panel / change folder / run command |
+| Ctrl+C / X / V | Clipboard copy / cut / paste (with progress) |
+| Ctrl+A / D / S | Select all / favorite folders / favorite apps |
+| Ctrl+U / ←/→ / ↓ / R | Swap panels / open in other panel / change folder / run command |
 | F1 | Help window |
 | F2 | Diff the selected files of both panels |
 | F3 / F4 | View text file / edit in default editor |
