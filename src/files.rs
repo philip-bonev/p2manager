@@ -59,6 +59,24 @@ fn entry_from_path(path: &Path) -> Result<FileEntry, String> {
     })
 }
 
+pub(crate) fn is_link_like(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+pub(crate) fn remove_link(path: &Path) -> Result<(), String> {
+    fs::remove_file(path)
+        .or_else(|_| fs::remove_dir(path))
+        .map_err(|e| format!("Error deleting {}: {}", path.display(), e))
+}
+
 fn is_hidden(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -166,13 +184,17 @@ pub(crate) async fn rename_path(path: String, new_name: String) -> Result<String
 pub(crate) async fn delete_path(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = PathBuf::from(&path);
-        let meta = fs::metadata(&p).map_err(|e| format!("Error reading {}: {}", path, e))?;
-        let result = if meta.is_dir() {
-            fs::remove_dir_all(&p)
+        let meta =
+            fs::symlink_metadata(&p).map_err(|e| format!("Error reading {}: {}", path, e))?;
+        if is_link_like(&meta) {
+            // Delete the link itself; remove_dir_all on a symlink to a
+            // directory would fail (or worse, delete the target's content).
+            remove_link(&p)
+        } else if meta.is_dir() {
+            fs::remove_dir_all(&p).map_err(|e| format!("Error deleting {}: {}", path, e))
         } else {
-            fs::remove_file(&p)
-        };
-        result.map_err(|e| format!("Error deleting {}: {}", path, e))
+            fs::remove_file(&p).map_err(|e| format!("Error deleting {}: {}", path, e))
+        }
     })
     .await
     .map_err(|e| format!("Error deleting: {}", e))?

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 
+use crate::files::{is_link_like, remove_link};
 use crate::state::AppState;
 
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -225,24 +226,6 @@ pub(crate) struct DeleteProgress {
     deleted: u64,
     total: u64,
     path: String,
-}
-
-fn is_link_like(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    meta.file_type().is_symlink()
-}
-
-fn remove_link(path: &Path) -> Result<(), String> {
-    fs::remove_file(path)
-        .or_else(|_| fs::remove_dir(path))
-        .map_err(|e| format!("Error deleting {}: {}", path.display(), e))
 }
 
 fn count_entries(path: &Path) -> u64 {
@@ -588,7 +571,8 @@ pub(crate) fn get_copy_progress(
 
 #[cfg(all(test, unix))]
 mod symlink_tests {
-    use super::{count_entries, is_link_like, remove_link};
+    use super::count_entries;
+    use crate::files::{is_link_like, remove_link};
     use std::fs;
     use std::path::PathBuf;
 
