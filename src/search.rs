@@ -155,11 +155,18 @@ fn search_walk(
             Some(re) => re.is_match(name),
             None => true,
         };
-        let is_dir = p.is_dir();
+        let meta = match fs::symlink_metadata(&p) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let is_symlink = meta.file_type().is_symlink();
+        let is_dir = meta.is_dir();
         if content_enabled {
             if name_matches {
                 if is_dir {
-                    if recursive {
+                    // Never walk into symlinked directories: link cycles would
+                    // loop forever and matches could escape the search tree.
+                    if recursive && !is_symlink {
                         search_walk(
                             &p,
                             exclusions,
@@ -175,7 +182,7 @@ fn search_walk(
                 } else if file_content_matches(&p, content_re, content_plain, content_ignore_case) {
                     results.push(p.to_string_lossy().to_string());
                 }
-            } else if is_dir && recursive {
+            } else if is_dir && !is_symlink && recursive {
                 search_walk(
                     &p,
                     exclusions,
@@ -192,7 +199,7 @@ fn search_walk(
             if name_matches {
                 results.push(p.to_string_lossy().to_string());
             }
-            if is_dir && recursive {
+            if is_dir && !is_symlink && recursive {
                 search_walk(
                     &p,
                     exclusions,

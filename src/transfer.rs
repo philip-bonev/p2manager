@@ -23,7 +23,12 @@ use tauri::Manager;
 use crate::state::AppState;
 
 fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    if src.is_dir() {
+    let meta =
+        fs::symlink_metadata(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
+    if meta.file_type().is_symlink() {
+        return copy_link(src, dst);
+    }
+    if meta.is_dir() {
         fs::create_dir_all(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
         for entry in
             fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
@@ -38,7 +43,43 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Copies a symlink as a symlink (never following it) so recursive copies
+/// cannot escape the tree or loop through link cycles.
+fn copy_link(src: &Path, dst: &Path) -> Result<(), String> {
+    let target =
+        fs::read_link(src).map_err(|e| format!("Error reading link {}: {}", src.display(), e))?;
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(&target, dst);
+    #[cfg(windows)]
+    let result = {
+        let meta = fs::symlink_metadata(src)
+            .map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
+        if meta.is_dir() {
+            std::os::windows::fs::symlink_dir(&target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(&target, dst)
+        }
+    };
+    result.map_err(|e| format!("Error copying link {}: {}", src.display(), e))
+}
+
+fn remove_source(src: &Path) -> Result<(), String> {
+    let meta =
+        fs::symlink_metadata(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
+    if meta.file_type().is_symlink() {
+        remove_link(src)
+    } else if meta.is_dir() {
+        fs::remove_dir_all(src).map_err(|e| format!("Error deleting {}: {}", src.display(), e))
+    } else {
+        fs::remove_file(src).map_err(|e| format!("Error deleting {}: {}", src.display(), e))
+    }
+}
+
 fn is_descendant(child: &Path, parent: &Path) -> bool {
+    // Resolve symlinks first so a destination reached through a link that
+    // points back inside the source is still detected.
+    let child = fs::canonicalize(child).unwrap_or_else(|_| child.to_path_buf());
+    let parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
     child.starts_with(parent)
 }
 
@@ -119,7 +160,11 @@ fn copy_recursive_progress(
     if cancel.load(Ordering::Relaxed) {
         return Err("CANCELLED".to_string());
     }
-    if src.is_dir() {
+    let meta =
+        fs::symlink_metadata(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
+    if meta.file_type().is_symlink() {
+        copy_link(src, dst)?;
+    } else if meta.is_dir() {
         fs::create_dir_all(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
         for entry in
             fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
@@ -157,12 +202,17 @@ fn unregister_progress(app: &tauri::AppHandle, id: &str) {
     }
 }
 
-fn cleanup_partial(dest: &Path, is_dir: bool) {
-    let _ = if is_dir {
-        fs::remove_dir_all(dest)
-    } else {
-        fs::remove_file(dest)
+fn cleanup_partial(dest: &Path) {
+    let Ok(meta) = fs::symlink_metadata(dest) else {
+        return;
     };
+    if meta.file_type().is_symlink() {
+        let _ = remove_link(dest);
+    } else if meta.is_dir() {
+        let _ = fs::remove_dir_all(dest);
+    } else {
+        let _ = fs::remove_file(dest);
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -347,13 +397,8 @@ pub(crate) async fn move_path(src: String, dst_dir: String) -> Result<String, St
             Ok(_) => Ok(dest.to_string_lossy().to_string()),
             Err(_) => {
                 copy_recursive(&src_path, &dest)?;
-                let meta = fs::metadata(&src_path).map_err(|e| e.to_string())?;
-                let del = if meta.is_dir() {
-                    fs::remove_dir_all(&src_path)
-                } else {
-                    fs::remove_file(&src_path)
-                };
-                del.map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
+                remove_source(&src_path)
+                    .map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
                 Ok(dest.to_string_lossy().to_string())
             }
         }
@@ -449,7 +494,7 @@ pub(crate) async fn copy_path_progress(
         Ok(_) => Ok(dest.to_string_lossy().to_string()),
         Err(e) => {
             if e == "CANCELLED" {
-                cleanup_partial(&dest, src_path.is_dir());
+                cleanup_partial(&dest);
                 return Err("CANCELLED".to_string());
             }
             Err(e)
@@ -492,13 +537,8 @@ pub(crate) async fn move_path_progress(
     let result = tauri::async_runtime::spawn_blocking(move || {
         if fs::rename(&src2, &dest2).is_err() {
             copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel)?;
-            let meta = fs::metadata(&src2).map_err(|e| e.to_string())?;
-            let del = if meta.is_dir() {
-                fs::remove_dir_all(&src2)
-            } else {
-                fs::remove_file(&src2)
-            };
-            del.map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
+            remove_source(&src2)
+                .map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
         }
         Ok(())
     })
@@ -510,7 +550,7 @@ pub(crate) async fn move_path_progress(
         Ok(_) => Ok(dest.to_string_lossy().to_string()),
         Err(e) => {
             if e == "CANCELLED" {
-                cleanup_partial(&dest, src_path.is_dir());
+                cleanup_partial(&dest);
                 return Err("CANCELLED".to_string());
             }
             Err(e)
@@ -588,5 +628,47 @@ mod symlink_tests {
         assert!(outside.join("a1").exists());
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn copy_recursive_replicates_symlinks_without_following() {
+        use super::copy_recursive;
+        let outside = unique_dir("outside");
+        fs::write(outside.join("a1"), b"x").unwrap();
+        let src = unique_dir("copy_src");
+        fs::write(src.join("f1"), b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, src.join("link")).unwrap();
+        let dst = unique_dir("copy_dst");
+        copy_recursive(&src, &dst).unwrap();
+        let copied = dst.join("link");
+        assert!(
+            fs::symlink_metadata(&copied)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_link(&copied).unwrap(), outside);
+        // Only the file and the link are materialized in the copy: a followed
+        // link would have produced a real "link" directory with "a1" inside.
+        let copied_entries: Vec<_> = fs::read_dir(&dst).unwrap().flatten().collect();
+        assert_eq!(copied_entries.len(), 2);
+        assert!(outside.join("a1").exists());
+        fs::remove_dir_all(&src).unwrap();
+        fs::remove_dir_all(&dst).unwrap();
+        fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn is_descendant_sees_through_symlinks() {
+        use super::is_descendant;
+        let src = unique_dir("desc_src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        let holder = unique_dir("desc_holder");
+        let link = holder.join("link");
+        std::os::unix::fs::symlink(src.join("sub"), &link).unwrap();
+        assert!(is_descendant(&link, &src));
+        assert!(!is_descendant(&src, &link));
+        fs::remove_dir_all(&src).unwrap();
+        fs::remove_dir_all(&holder).unwrap();
     }
 }
