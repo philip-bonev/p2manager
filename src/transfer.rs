@@ -30,7 +30,9 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         return copy_link(src, dst);
     }
     if meta.is_dir() {
-        fs::create_dir_all(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
+        // create_dir is exclusive: a directory that appeared at dst since
+        // resolve_dest ran is never merged into.
+        fs::create_dir(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
         for entry in
             fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
         {
@@ -39,7 +41,15 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
             copy_recursive(&entry.path(), &child_dst)?;
         }
     } else {
-        fs::copy(src, dst).map_err(|e| format!("Error copying {}: {}", src.display(), e))?;
+        let mut src_file =
+            fs::File::open(src).map_err(|e| format!("Error opening {}: {}", src.display(), e))?;
+        let mut dst_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dst)
+            .map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
+        std::io::copy(&mut src_file, &mut dst_file)
+            .map_err(|e| format!("Error copying {}: {}", src.display(), e))?;
     }
     Ok(())
 }
@@ -124,8 +134,14 @@ fn copy_file_progress(
         .len();
     let mut src_file =
         fs::File::open(src).map_err(|e| format!("Error opening {}: {}", src.display(), e))?;
-    let mut dst_file =
-        fs::File::create(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
+    // create_new claims the name atomically so a file that appeared at this
+    // path since resolve_dest ran is never overwritten (and later deleted by
+    // cleanup_partial as if we had created it).
+    let mut dst_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst)
+        .map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
     let mut buf = vec![0u8; 1 << 20];
     let mut copied: u64 = 0;
     loop {
@@ -178,7 +194,9 @@ fn copy_recursive_progress(
     if meta.file_type().is_symlink() {
         copy_link(src, dst)?;
     } else if meta.is_dir() {
-        fs::create_dir_all(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
+        // create_dir is exclusive: a directory that appeared at dst since
+        // resolve_dest ran is never merged into.
+        fs::create_dir(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
         for entry in
             fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
         {
@@ -635,7 +653,7 @@ pub(crate) fn get_copy_progress(
 }
 
 #[cfg(all(test, unix))]
-mod symlink_tests {
+mod transfer_tests {
     use super::count_entries;
     use crate::files::{is_link_like, remove_link};
     use std::fs;
@@ -702,7 +720,7 @@ mod symlink_tests {
         let src = unique_dir("copy_src");
         fs::write(src.join("f1"), b"x").unwrap();
         std::os::unix::fs::symlink(&outside, src.join("link")).unwrap();
-        let dst = unique_dir("copy_dst");
+        let dst = unique_dir("copy_dst").join("copied");
         copy_recursive(&src, &dst).unwrap();
         let copied = dst.join("link");
         assert!(
@@ -718,7 +736,7 @@ mod symlink_tests {
         assert_eq!(copied_entries.len(), 2);
         assert!(outside.join("a1").exists());
         fs::remove_dir_all(&src).unwrap();
-        fs::remove_dir_all(&dst).unwrap();
+        fs::remove_dir_all(dst.parent().unwrap()).unwrap();
         fs::remove_dir_all(&outside).unwrap();
     }
 
@@ -734,5 +752,18 @@ mod symlink_tests {
         assert!(!is_descendant(&src, &link));
         fs::remove_dir_all(&src).unwrap();
         fs::remove_dir_all(&holder).unwrap();
+    }
+
+    #[test]
+    fn copy_never_overwrites_existing_destination_entries() {
+        use super::copy_recursive;
+        let src = unique_dir("ovr_src");
+        fs::write(src.join("f"), b"new").unwrap();
+        let dst = unique_dir("ovr_dst");
+        fs::write(dst.join("f"), b"precious").unwrap();
+        assert!(copy_recursive(&src.join("f"), &dst.join("f")).is_err());
+        assert_eq!(fs::read(dst.join("f")).unwrap(), b"precious");
+        fs::remove_dir_all(&src).unwrap();
+        fs::remove_dir_all(&dst).unwrap();
     }
 }
