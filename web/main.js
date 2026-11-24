@@ -1142,11 +1142,14 @@ function closeModal() {
   modalBody.innerHTML = "";
   modalActions.innerHTML = "";
   modalEl.classList.remove("maximized");
-  if (modalDismissCb) { const cb = modalDismissCb; modalDismissCb = null; cb(); }
-  if (lastFocused && document.contains(lastFocused)) {
-    lastFocused.focus();
-  }
+  const restore = lastFocused;
   lastFocused = null;
+  if (restore && document.contains(restore)) {
+    restore.focus();
+  }
+  // Run the dismiss callback after the focus restore so nested modals can
+  // hand the saved outer focus target back without it being consumed here.
+  if (modalDismissCb) { const cb = modalDismissCb; modalDismissCb = null; cb(); }
 }
 
 function openProgressModal(title, id) {
@@ -1226,9 +1229,14 @@ function openProgressModal(title, id) {
 
 function confirmModal(title, message, checkboxes) {
   return new Promise((resolve) => {
+    const savedOuter = lastFocused;
     lastFocused = document.activeElement;
     const prevDismiss = modalDismissCb;
-    modalDismissCb = () => { resolve({ ok: false, values }); modalDismissCb = prevDismiss; };
+    modalDismissCb = () => {
+      resolve({ ok: false, values });
+      modalDismissCb = prevDismiss;
+      lastFocused = savedOuter;
+    };
     modalTitle.textContent = title;
     modalBody.innerHTML = "";
     const pre = document.createElement("pre");
@@ -1298,9 +1306,14 @@ function confirmModal(title, message, checkboxes) {
 
 function promptModal(title, label, initial) {
   return new Promise((resolve) => {
+    const savedOuter = lastFocused;
     lastFocused = document.activeElement;
     const prevDismiss = modalDismissCb;
-    modalDismissCb = () => { resolve(null); modalDismissCb = prevDismiss; };
+    modalDismissCb = () => {
+      resolve(null);
+      modalDismissCb = prevDismiss;
+      lastFocused = savedOuter;
+    };
     modalTitle.textContent = title;
     modalBody.innerHTML = "";
     const p = document.createElement("p");
@@ -1357,9 +1370,14 @@ function promptModal(title, label, initial) {
 
 function commandModal() {
   return new Promise((resolve) => {
+    const savedOuter = lastFocused;
     lastFocused = document.activeElement;
     const prevDismiss = modalDismissCb;
-    modalDismissCb = () => { resolve(null); modalDismissCb = prevDismiss; };
+    modalDismissCb = () => {
+      resolve(null);
+      modalDismissCb = prevDismiss;
+      lastFocused = savedOuter;
+    };
     modalTitle.textContent = t("cmd.title");
     modalBody.innerHTML = "";
     const p = document.createElement("p");
@@ -1421,24 +1439,19 @@ function commandModal() {
   });
 }
 
-let favKeyHandler = null;
-
 function favModal(opts) {
   return new Promise((resolve) => {
-    if (favKeyHandler) modalEl.removeEventListener("keydown", favKeyHandler);
-    favKeyHandler = (ev) => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        ev.stopPropagation();
-        resolve(null);
-        closeModal();
-      }
-    };
-    modalEl.addEventListener("keydown", favKeyHandler);
-    const prevDismiss = modalDismissCb;
-    modalDismissCb = () => { resolve(null); modalDismissCb = prevDismiss; };
-
+    // Escape reaches the document-level handler which calls closeModal, and
+    // the dismiss callback below settles this promise — no extra key handler.
+    const savedOuter = lastFocused;
     lastFocused = document.activeElement;
+    const prevDismiss = modalDismissCb;
+    modalDismissCb = () => {
+      resolve(null);
+      modalDismissCb = prevDismiss;
+      lastFocused = savedOuter;
+    };
+
     modalTitle.textContent = opts.title;
 
     let items = [];
@@ -1458,7 +1471,9 @@ function favModal(opts) {
       try {
         await opts.save(items);
       } catch (err) {
-        alertModal(t("err.title"), String(err));
+        // Awaited so the alert does not race the fav modal re-render; the
+        // dismiss protocol keeps the fav modal alive underneath.
+        await alertModal(t("err.title"), String(err));
       }
     };
 
@@ -1763,7 +1778,16 @@ function openSearch(initial) {
 }
 
 function alertModal(title, message) {
-  showModal(title, "pre", message, true);
+  return new Promise((resolve) => {
+    const savedOuter = lastFocused;
+    const prevDismiss = modalDismissCb;
+    modalDismissCb = () => {
+      resolve();
+      modalDismissCb = prevDismiss;
+      lastFocused = savedOuter;
+    };
+    showModal(title, "pre", message, true);
+  });
 }
 
 function focusFirstAction() {
@@ -1774,7 +1798,14 @@ function focusFirstAction() {
 /* ---------- Events ---------- */
 
 overlay.addEventListener("mousedown", (ev) => {
-  if (ev.target === overlay) closeModal();
+  if (ev.target !== overlay) return;
+  if (progressCtrl) {
+    // Like Escape: dismissing a running operation cancels it instead of
+    // hiding the dialog while the operation keeps going invisibly.
+    progressCtrl.cancel();
+    return;
+  }
+  closeModal();
 });
 
 document.querySelectorAll(".panel-list").forEach((list) => {
