@@ -120,17 +120,21 @@ fn copy_file(src: &Path, dst: &Path, mut ctx: Option<&mut CopyCtx>) -> Result<()
         if let Some(c) = ctx.as_deref_mut() {
             c.target_copied += n as u64;
             if let Some(state) = c.app.try_state::<AppState>() {
-                state.progress.lock().unwrap().insert(
-                    c.id.to_string(),
-                    serde_json::to_value(CopyProgress {
-                        id: c.id.to_string(),
-                        copied,
-                        total,
-                        path: src.to_string_lossy().to_string(),
-                        target_copied: c.target_copied,
-                    })
-                    .unwrap_or_default(),
-                );
+                state
+                    .progress
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(
+                        c.id.to_string(),
+                        serde_json::to_value(CopyProgress {
+                            id: c.id.to_string(),
+                            copied,
+                            total,
+                            path: src.to_string_lossy().to_string(),
+                            target_copied: c.target_copied,
+                        })
+                        .unwrap_or_default(),
+                    );
             }
         }
     }
@@ -186,7 +190,7 @@ pub(crate) struct TransferResult {
 
 fn register_cancel(app: &tauri::AppHandle, id: &str) -> Arc<AtomicBool> {
     if let Some(state) = app.try_state::<AppState>() {
-        let mut flags = state.cancel_flags.lock().unwrap();
+        let mut flags = state.cancel_flags.lock().unwrap_or_else(|p| p.into_inner());
         // Reuse an existing flag instead of overwriting it: a cancellation that
         // arrived between two targets of the same batch stays sticky and stops
         // the next target as soon as it starts.
@@ -202,13 +206,21 @@ fn register_cancel(app: &tauri::AppHandle, id: &str) -> Arc<AtomicBool> {
 
 fn unregister_cancel(app: &tauri::AppHandle, id: &str) {
     if let Some(state) = app.try_state::<AppState>() {
-        state.cancel_flags.lock().unwrap().remove(id);
+        state
+            .cancel_flags
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(id);
     }
 }
 
 fn unregister_progress(app: &tauri::AppHandle, id: &str) {
     if let Some(state) = app.try_state::<AppState>() {
-        state.progress.lock().unwrap().remove(id);
+        state
+            .progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(id);
     }
 }
 
@@ -259,7 +271,11 @@ fn report_delete_progress(app: &tauri::AppHandle, id: &str, counter: u64, total:
             total,
             path: path.to_string(),
         }) {
-            state.progress.lock().unwrap().insert(id.to_string(), v);
+            state
+                .progress
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id.to_string(), v);
         }
     }
 }
@@ -498,17 +514,21 @@ pub(crate) async fn move_path_progress(
                 let size = meta.len();
                 ctx.target_copied = size;
                 if let Some(state) = app2.try_state::<AppState>() {
-                    state.progress.lock().unwrap().insert(
-                        id2.to_string(),
-                        serde_json::to_value(CopyProgress {
-                            id: id2.to_string(),
-                            copied: size,
-                            total: size,
-                            path: dest2.to_string_lossy().to_string(),
-                            target_copied: size,
-                        })
-                        .unwrap_or_default(),
-                    );
+                    state
+                        .progress
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .insert(
+                            id2.to_string(),
+                            serde_json::to_value(CopyProgress {
+                                id: id2.to_string(),
+                                copied: size,
+                                total: size,
+                                path: dest2.to_string_lossy().to_string(),
+                                target_copied: size,
+                            })
+                            .unwrap_or_default(),
+                        );
                 }
             }
         }
@@ -539,7 +559,7 @@ pub(crate) async fn move_path_progress(
 #[tauri::command]
 pub(crate) fn cancel_copy(id: String, app: tauri::AppHandle) -> Result<(), String> {
     if let Some(state) = app.try_state::<AppState>() {
-        let mut flags = state.cancel_flags.lock().unwrap();
+        let mut flags = state.cancel_flags.lock().unwrap_or_else(|p| p.into_inner());
         // Create the flag when no operation is running at the moment so the
         // cancellation is not lost before the next target of the batch starts.
         let flag = flags
@@ -555,9 +575,13 @@ pub(crate) fn get_copy_progress(
     id: String,
     app: tauri::AppHandle,
 ) -> Result<Option<serde_json::Value>, String> {
-    Ok(app
-        .try_state::<AppState>()
-        .and_then(|s| s.progress.lock().unwrap().get(&id).cloned()))
+    Ok(app.try_state::<AppState>().and_then(|s| {
+        s.progress
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&id)
+            .cloned()
+    }))
 }
 
 #[cfg(all(test, unix))]

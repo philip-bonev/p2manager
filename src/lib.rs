@@ -51,7 +51,7 @@ pub fn run() {
                 // Seed the tracked geometry so it can be saved even when the
                 // window is never moved or resized during the session.
                 let state = app.state::<AppState>();
-                let mut geo = state.geometry.lock().unwrap();
+                let mut geo = state.geometry.lock().unwrap_or_else(|p| p.into_inner());
                 if let Ok(size) = window.inner_size() {
                     geo.size = Some((size.width, size.height));
                 }
@@ -80,12 +80,12 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Resized(size) if is_main => {
                     let state = window.app_handle().state::<AppState>();
-                    let mut geo = state.geometry.lock().unwrap();
+                    let mut geo = state.geometry.lock().unwrap_or_else(|p| p.into_inner());
                     geo.size = Some((size.width, size.height));
                 }
                 tauri::WindowEvent::Moved(position) if is_main => {
                     let state = window.app_handle().state::<AppState>();
-                    let mut geo = state.geometry.lock().unwrap();
+                    let mut geo = state.geometry.lock().unwrap_or_else(|p| p.into_inner());
                     geo.position = Some((position.x, position.y));
                 }
                 _ => {}

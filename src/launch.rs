@@ -98,6 +98,16 @@ fn shell_execute(path: &Path, verb: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Spawns a child and reaps it in the background so finished programs do not
+/// linger as zombie processes until the app exits.
+fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<()> {
+    let mut child = cmd.spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn open_path(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -117,7 +127,8 @@ pub(crate) async fn open_path(path: String) -> Result<(), String> {
             #[cfg(unix)]
             {
                 if p.is_file() && should_try_execute(&p) {
-                    if std::process::Command::new(&path).spawn().is_ok() {
+                    let mut cmd = std::process::Command::new(&path);
+                    if spawn_detached(&mut cmd).is_ok() {
                         return Ok(());
                     }
                     // fallback към отваряне с асоциирана програма (напр. NFS с noexec)
@@ -126,7 +137,8 @@ pub(crate) async fn open_path(path: String) -> Result<(), String> {
             #[cfg(not(unix))]
             {
                 if p.is_file() && is_executable(&p) {
-                    if std::process::Command::new(&path).spawn().is_ok() {
+                    let mut cmd = std::process::Command::new(&path);
+                    if spawn_detached(&mut cmd).is_ok() {
                         return Ok(());
                     }
                 }
@@ -140,11 +152,16 @@ pub(crate) async fn open_path(path: String) -> Result<(), String> {
                 if !p.is_dir() {
                     cmd.arg("-n");
                 }
-                cmd.arg(&path).spawn()
+                cmd.arg(&path);
+                spawn_detached(&mut cmd)
             };
 
             #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-            let result = std::process::Command::new("xdg-open").arg(&path).spawn();
+            let result = {
+                let mut cmd = std::process::Command::new("xdg-open");
+                cmd.arg(&path);
+                spawn_detached(&mut cmd)
+            };
 
             return result
                 .map(|_| ())
@@ -189,13 +206,14 @@ pub(crate) async fn edit_path(path: String) -> Result<(), String> {
         }
 
         #[cfg(target_os = "macos")]
-        let result = std::process::Command::new("open")
-            .arg("-e")
-            .arg(&path)
-            .spawn();
+        let result = {
+            let mut cmd = std::process::Command::new("open");
+            cmd.arg("-e").arg(&path);
+            spawn_detached(&mut cmd)
+        };
 
         #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-        let result = default_editor_command(&path).spawn();
+        let result = spawn_detached(&mut default_editor_command(&path));
 
         #[cfg(not(target_os = "windows"))]
         {
@@ -231,11 +249,9 @@ fn run_in_terminal(cmd: std::process::Command, cwd: Option<&Path>) -> Result<(),
         "tell application \"Terminal\" to activate\ntell application \"Terminal\" to do script \"{}\"",
         line.replace('\\', "\\\\").replace('"', "\\\"")
     );
-    std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .spawn()
-        .map_err(|e| format!("Error opening terminal: {}", e))?;
+    let mut cmd = std::process::Command::new("osascript");
+    cmd.arg("-e").arg(script);
+    spawn_detached(&mut cmd).map_err(|e| format!("Error opening terminal: {}", e))?;
     Ok(())
 }
 
@@ -279,7 +295,7 @@ fn run_in_terminal(cmd: std::process::Command, cwd: Option<&Path>) -> Result<(),
         wt.arg("-d").arg(dir);
     }
     wt.arg("new-tab").arg(&cmdline);
-    if wt.spawn().is_ok() {
+    if spawn_detached(&mut wt).is_ok() {
         return Ok(());
     }
     // Fallback: spawn directly with a new console window. Deliberately avoids
@@ -293,9 +309,7 @@ fn run_in_terminal(cmd: std::process::Command, cwd: Option<&Path>) -> Result<(),
         direct.current_dir(dir);
     }
     direct.creation_flags(CREATE_NEW_CONSOLE);
-    direct
-        .spawn()
-        .map_err(|e| format!("Error opening terminal: {}", e))?;
+    spawn_detached(&mut direct).map_err(|e| format!("Error opening terminal: {}", e))?;
     Ok(())
 }
 
@@ -332,8 +346,7 @@ fn run_in_terminal(cmd: std::process::Command, cwd: Option<&Path>) -> Result<(),
             let mut c = std::process::Command::new(bin);
             c.args(prefix);
             c.arg("sh").arg("-c").arg(&line);
-            c.spawn()
-                .map_err(|e| format!("Error opening terminal {}: {}", bin, e))?;
+            spawn_detached(&mut c).map_err(|e| format!("Error opening terminal {}: {}", bin, e))?;
             return Ok(());
         }
     }
@@ -446,23 +459,20 @@ fn launch(
                 .map(|a| a.to_string_lossy().to_string())
                 .collect();
             if let Some(bin) = app_binary(&prog) {
-                if std::process::Command::new(&bin).args(&args).spawn().is_ok() {
+                let mut c = std::process::Command::new(&bin);
+                c.args(&args);
+                if spawn_detached(&mut c).is_ok() {
                     return Ok(());
                 }
             }
-            std::process::Command::new("open")
-                .arg("-n")
-                .arg(&prog)
-                .arg("--args")
-                .args(&args)
-                .spawn()
-                .map_err(|e| format!("Error launching {}: {}", prog, e))?;
+            let mut c = std::process::Command::new("open");
+            c.arg("-n").arg(&prog).arg("--args").args(&args);
+            spawn_detached(&mut c).map_err(|e| format!("Error launching {}: {}", prog, e))?;
             return Ok(());
         }
     }
     let prog = cmd.get_program().to_string_lossy().to_string();
-    cmd.spawn()
-        .map_err(|e| format!("Error launching {}: {}", prog, e))?;
+    spawn_detached(&mut cmd).map_err(|e| format!("Error launching {}: {}", prog, e))?;
     Ok(())
 }
 
