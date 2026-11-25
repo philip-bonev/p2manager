@@ -34,6 +34,7 @@ const windowsControls = document.querySelector("#windows-controls");
 const posixChecks = Array.from(document.querySelectorAll("[data-bit]"));
 const windowsChecks = Array.from(document.querySelectorAll("[data-attribute]"));
 let currentPath = "";
+let loadId = 0;
 
 document.querySelector("#btn-close").addEventListener("mousedown", () => {
   win.close().catch(() => {});
@@ -48,6 +49,7 @@ document.addEventListener("keydown", (ev) => {
 
 async function loadPermissions(path) {
   if (!path) return;
+  const requestId = ++loadId;
   currentPath = path;
   pathEl.textContent = path;
   hintEl.textContent = "";
@@ -61,6 +63,7 @@ async function loadPermissions(path) {
 
   try {
     const result = await invoke("get_file_permissions", { path });
+    if (requestId !== loadId) return;
     if (!result.supported) {
       hintEl.textContent = t("permissions.unsupported");
       return;
@@ -75,6 +78,7 @@ async function loadPermissions(path) {
     });
     applyButton.disabled = false;
   } catch (err) {
+    if (requestId !== loadId) return;
     hintEl.textContent = String(err);
   }
 }
