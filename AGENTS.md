@@ -56,6 +56,7 @@ F1 help (opens the help window), F2 diff (compare files), F3 view (opens the vie
 **Standard clipboard (Ctrl):** Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+A select all, Ctrl+D favorites, Ctrl+S fav apps. Ctrl+V uses the same `copyOrMove` flow with progress as F5/F6.
 **Navigation:** Ctrl+↓ change folder, Ctrl+R run command, Ctrl+←/→ open dir in other panel, Ctrl+U swap panels.
 **Shift selection:** Shift+Click, Shift+ArrowUp/Down, Shift+Home/End — range selection from anchor.
+**Plain keys:** Enter open, Backspace up one level, Tab switch panels, Home/End first/last, PageUp/PageDown cursor paging, Space toggle mark, `+`/`-`/`*` pattern mark/unmark/invert, any letter = quick search, Delete deletes the selection (same as F8), Ctrl+PgDn explicitly enters the folder.
 **Platform modifier:** ALL shortcuts use `ev.ctrlKey` on every platform, including macOS (do NOT switch to `metaKey`/Cmd on Mac). The only platform check is `isMac` (`navigator.platform`/`navigator.userAgent`) for `.app` folder handling.
 
 **IMPORTANT:** When adding or changing key bindings, update BOTH the `help.text` arrays in `web/i18n.js` (bg + en) to reflect the current shortcuts.
