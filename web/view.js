@@ -167,6 +167,7 @@ async function loadFile(path) {
   const name = path.split(/[\\/]/).pop() || path;
   const title = t("view.title", { name });
   titleEl.textContent = title;
+  document.title = title;
   win.setTitle(title).catch(() => {});
   hint.textContent = "";
   viewState = null;

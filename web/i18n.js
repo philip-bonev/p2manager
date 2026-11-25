@@ -67,7 +67,6 @@ const STRINGS = {
     "status.file": "{name} ({size}, {date})",
     "err.title": "Грешка",
     "err.noSelection": "Няма избран елемент.",
-    "err.notParent": "Изберете файл или папка (не „..“).",
     "err.noOtherDir": "Другият панел няма отворена директория.",
     "err.top": "Вече сте в най-горната директория.",
     "err.noFile": "Изберете файл и в двата панела.",
@@ -306,7 +305,6 @@ const STRINGS = {
     "status.file": "{name} ({size}, {date})",
     "err.title": "Error",
     "err.noSelection": "No item selected.",
-    "err.notParent": "Select a file or folder (not '..').",
     "err.noOtherDir": "The other panel has no open directory.",
     "err.top": "Already at the top directory.",
     "err.noFile": "Select a file in both panels.",
@@ -524,6 +522,7 @@ export function tp(key, count) {
 }
 
 export function applyStatic(scope = document) {
+  document.documentElement.lang = LANG;
   scope.querySelectorAll("[data-i18n]").forEach((el) => {
     const txt = t(el.dataset.i18n);
     const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
