@@ -63,18 +63,24 @@ pub(crate) fn expand_env(path: String) -> Result<String, String> {
                     i += 1;
                 }
                 let var_name: String = chars[start..i].iter().collect();
-                if i < len {
+                if i >= len {
+                    // Unterminated "${VAR": leave the text as-is instead of
+                    // fabricating a closing brace.
+                    result.push_str("${");
+                    result.push_str(&var_name);
+                } else {
                     i += 1;
-                }
-                match std::env::var(&var_name) {
-                    Ok(val) => result.push_str(&val),
-                    Err(_) => {
-                        result.push_str("${");
-                        result.push_str(&var_name);
-                        result.push('}');
+                    match std::env::var(&var_name) {
+                        Ok(val) => result.push_str(&val),
+                        Err(_) => {
+                            result.push_str("${");
+                            result.push_str(&var_name);
+                            result.push('}');
+                        }
                     }
                 }
-            } else if i < len && chars[i].is_ascii_alphanumeric() || i < len && chars[i] == '_' {
+            } else if i < len && (chars[i].is_ascii_alphabetic() || chars[i] == '_') {
+                // Variable names follow shell semantics: [A-Za-z_][A-Za-z0-9_]*
                 let start = i;
                 while i < len && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                     i += 1;
@@ -96,4 +102,43 @@ pub(crate) fn expand_env(path: String) -> Result<String, String> {
         }
     }
     Ok(result)
+}
+
+#[cfg(all(test, not(windows)))]
+mod expand_env_tests {
+    use super::expand_env;
+
+    #[test]
+    fn unterminated_brace_is_left_literal() {
+        assert_eq!(
+            expand_env("/tmp/${NO_SUCH_VAR_12345".to_string()).unwrap(),
+            "/tmp/${NO_SUCH_VAR_12345"
+        );
+    }
+
+    #[test]
+    fn variable_name_cannot_start_with_digit() {
+        assert_eq!(
+            expand_env("/tmp/$1NO_SUCH_12345".to_string()).unwrap(),
+            "/tmp/$1NO_SUCH_12345"
+        );
+    }
+
+    #[test]
+    fn lone_dollar_and_empty_braces_are_literal() {
+        assert_eq!(expand_env("/tmp/$".to_string()).unwrap(), "/tmp/$");
+        assert_eq!(expand_env("/tmp/${}".to_string()).unwrap(), "/tmp/${}");
+    }
+
+    #[test]
+    fn unknown_variables_keep_their_text() {
+        assert_eq!(
+            expand_env("/tmp/${NO_SUCH_VAR_12345}/a".to_string()).unwrap(),
+            "/tmp/${NO_SUCH_VAR_12345}/a"
+        );
+        assert_eq!(
+            expand_env("/tmp/$NO_SUCH_VAR_12345/a".to_string()).unwrap(),
+            "/tmp/$NO_SUCH_VAR_12345/a"
+        );
+    }
 }
