@@ -5,7 +5,6 @@
   "windows": ["main", "settings", "help", "search", "view", "info", "permissions"],
   "permissions": [
     "core:default",
-    "opener:default",
     "dialog:default",
     "core:window:allow-close",
     "core:window:allow-set-focus",

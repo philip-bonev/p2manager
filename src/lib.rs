@@ -33,7 +33,6 @@ use crate::state::{AppState, WindowGeometry};
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             geometry: Mutex::new(WindowGeometry::default()),
@@ -98,16 +97,12 @@ pub fn run() {
             files::make_dir,
             files::rename_path,
             search::search_files,
-            files::delete_path,
             transfer::delete_path_progress,
-            transfer::copy_path,
-            transfer::move_path,
             transfer::link_path,
             transfer::copy_path_progress,
             transfer::move_path_progress,
             transfer::cancel_copy,
             transfer::get_copy_progress,
-            about::get_app_version,
             about::get_about_info,
             viewer::read_text_file,
             viewer::read_file_chunk,

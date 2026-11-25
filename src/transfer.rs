@@ -23,35 +23,13 @@ use tauri::Manager;
 use crate::files::{is_link_like, remove_link};
 use crate::state::AppState;
 
-fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    let meta =
-        fs::symlink_metadata(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
-    if meta.file_type().is_symlink() {
-        return copy_link(src, dst);
-    }
-    if meta.is_dir() {
-        // create_dir is exclusive: a directory that appeared at dst since
-        // resolve_dest ran is never merged into.
-        fs::create_dir(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
-        for entry in
-            fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
-        {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let child_dst = dst.join(entry.file_name());
-            copy_recursive(&entry.path(), &child_dst)?;
-        }
-    } else {
-        let mut src_file =
-            fs::File::open(src).map_err(|e| format!("Error opening {}: {}", src.display(), e))?;
-        let mut dst_file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(dst)
-            .map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
-        std::io::copy(&mut src_file, &mut dst_file)
-            .map_err(|e| format!("Error copying {}: {}", src.display(), e))?;
-    }
-    Ok(())
+/// Per-operation progress/cancellation state threaded through a tree copy.
+/// Absent for plain copies that report nothing (used by the tests as well).
+struct CopyCtx<'a> {
+    app: &'a tauri::AppHandle,
+    id: &'a str,
+    cancel: &'a AtomicBool,
+    target_copied: u64,
 }
 
 /// Copies a symlink as a symlink (never following it) so recursive copies
@@ -72,6 +50,91 @@ fn copy_link(src: &Path, dst: &Path) -> Result<(), String> {
         }
     };
     result.map_err(|e| format!("Error copying link {}: {}", src.display(), e))
+}
+
+fn copy_tree(src: &Path, dst: &Path, mut ctx: Option<&mut CopyCtx>) -> Result<(), String> {
+    if let Some(c) = ctx.as_deref_mut()
+        && c.cancel.load(Ordering::Relaxed)
+    {
+        return Err("CANCELLED".to_string());
+    }
+    let meta =
+        fs::symlink_metadata(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
+    if meta.file_type().is_symlink() {
+        return copy_link(src, dst);
+    }
+    if meta.is_dir() {
+        // create_dir is exclusive: a directory that appeared at dst since
+        // resolve_dest ran is never merged into.
+        fs::create_dir(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
+        for entry in
+            fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
+        {
+            let entry = entry.map_err(|e| e.to_string())?;
+            copy_tree(
+                &entry.path(),
+                &dst.join(entry.file_name()),
+                ctx.as_deref_mut(),
+            )?;
+        }
+    } else {
+        copy_file(src, dst, ctx)?;
+    }
+    Ok(())
+}
+
+fn copy_file(src: &Path, dst: &Path, mut ctx: Option<&mut CopyCtx>) -> Result<(), String> {
+    let total = fs::metadata(src)
+        .map_err(|e| format!("Error reading {}: {}", src.display(), e))?
+        .len();
+    let mut src_file =
+        fs::File::open(src).map_err(|e| format!("Error opening {}: {}", src.display(), e))?;
+    // create_new claims the name atomically so a file that appeared at this
+    // path since resolve_dest ran is never overwritten (and later deleted by
+    // cleanup_partial as if we had created it).
+    let mut dst_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst)
+        .map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut copied: u64 = 0;
+    loop {
+        if let Some(c) = ctx.as_deref_mut()
+            && c.cancel.load(Ordering::Relaxed)
+        {
+            drop(dst_file);
+            let _ = fs::remove_file(dst);
+            return Err("CANCELLED".to_string());
+        }
+        let n = src_file
+            .read(&mut buf)
+            .map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
+        if n == 0 {
+            break;
+        }
+        dst_file
+            .write_all(&buf[..n])
+            .map_err(|e| format!("Error writing to {}: {}", dst.display(), e))?;
+        copied += n as u64;
+        if let Some(c) = ctx.as_deref_mut() {
+            c.target_copied += n as u64;
+            if let Some(state) = c.app.try_state::<AppState>() {
+                state.progress.lock().unwrap().insert(
+                    c.id.to_string(),
+                    serde_json::to_value(CopyProgress {
+                        id: c.id.to_string(),
+                        copied,
+                        total,
+                        path: src.to_string_lossy().to_string(),
+                        target_copied: c.target_copied,
+                    })
+                    .unwrap_or_default(),
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn remove_source(src: &Path) -> Result<(), String> {
@@ -119,101 +182,6 @@ pub(crate) struct CopyProgress {
 pub(crate) struct TransferResult {
     path: String,
     copied: u64,
-}
-
-fn copy_file_progress(
-    src: &Path,
-    dst: &Path,
-    app: &tauri::AppHandle,
-    id: &str,
-    cancel: &AtomicBool,
-    target_copied: &mut u64,
-) -> Result<(), String> {
-    let total = fs::metadata(src)
-        .map_err(|e| format!("Error reading {}: {}", src.display(), e))?
-        .len();
-    let mut src_file =
-        fs::File::open(src).map_err(|e| format!("Error opening {}: {}", src.display(), e))?;
-    // create_new claims the name atomically so a file that appeared at this
-    // path since resolve_dest ran is never overwritten (and later deleted by
-    // cleanup_partial as if we had created it).
-    let mut dst_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dst)
-        .map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
-    let mut buf = vec![0u8; 1 << 20];
-    let mut copied: u64 = 0;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            drop(dst_file);
-            let _ = fs::remove_file(dst);
-            return Err("CANCELLED".to_string());
-        }
-        let n = src_file
-            .read(&mut buf)
-            .map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
-        if n == 0 {
-            break;
-        }
-        dst_file
-            .write_all(&buf[..n])
-            .map_err(|e| format!("Error writing to {}: {}", dst.display(), e))?;
-        copied += n as u64;
-        *target_copied += n as u64;
-        if let Some(state) = app.try_state::<AppState>() {
-            state.progress.lock().unwrap().insert(
-                id.to_string(),
-                serde_json::to_value(CopyProgress {
-                    id: id.to_string(),
-                    copied,
-                    total,
-                    path: src.to_string_lossy().to_string(),
-                    target_copied: *target_copied,
-                })
-                .unwrap_or_default(),
-            );
-        }
-    }
-    Ok(())
-}
-
-fn copy_recursive_progress(
-    src: &Path,
-    dst: &Path,
-    app: &tauri::AppHandle,
-    id: &str,
-    cancel: &AtomicBool,
-    target_copied: &mut u64,
-) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("CANCELLED".to_string());
-    }
-    let meta =
-        fs::symlink_metadata(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?;
-    if meta.file_type().is_symlink() {
-        copy_link(src, dst)?;
-    } else if meta.is_dir() {
-        // create_dir is exclusive: a directory that appeared at dst since
-        // resolve_dest ran is never merged into.
-        fs::create_dir(dst).map_err(|e| format!("Error creating {}: {}", dst.display(), e))?;
-        for entry in
-            fs::read_dir(src).map_err(|e| format!("Error reading {}: {}", src.display(), e))?
-        {
-            let entry = entry.map_err(|e| e.to_string())?;
-            copy_recursive_progress(
-                &entry.path(),
-                &dst.join(entry.file_name()),
-                app,
-                id,
-                cancel,
-                target_copied,
-            )?;
-        }
-    } else {
-        copy_file_progress(src, dst, app, id, cancel, target_copied)?;
-    }
-    Ok(())
 }
 
 fn register_cancel(app: &tauri::AppHandle, id: &str) -> Arc<AtomicBool> {
@@ -363,74 +331,6 @@ pub(crate) async fn delete_path_progress(
 }
 
 #[tauri::command]
-pub(crate) async fn copy_path(src: String, dst_dir: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let src_path = PathBuf::from(&src);
-        let dst_path = PathBuf::from(&dst_dir);
-        if !dst_path.is_dir() {
-            return Err(format!("Not a directory: {}", dst_dir));
-        }
-        let name = src_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .ok_or_else(|| "Invalid source path.".to_string())?;
-        if src_path
-            .parent()
-            .map(|p| p == dst_path.as_path())
-            .unwrap_or(false)
-        {
-            return Err("File is already in this folder.".to_string());
-        }
-        if is_descendant(&dst_path, &src_path) {
-            return Err("Cannot copy a folder into itself.".to_string());
-        }
-        let dest = resolve_dest(&dst_path, &name);
-        copy_recursive(&src_path, &dest)?;
-        Ok(dest.to_string_lossy().to_string())
-    })
-    .await
-    .map_err(|e| format!("Error copying: {}", e))?
-}
-
-#[tauri::command]
-pub(crate) async fn move_path(src: String, dst_dir: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let src_path = PathBuf::from(&src);
-        let dst_path = PathBuf::from(&dst_dir);
-        if !dst_path.is_dir() {
-            return Err(format!("Not a directory: {}", dst_dir));
-        }
-        let name = src_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .ok_or_else(|| "Invalid source path.".to_string())?;
-        if src_path
-            .parent()
-            .map(|p| p == dst_path.as_path())
-            .unwrap_or(false)
-        {
-            return Err("File is already in this folder.".to_string());
-        }
-        if is_descendant(&dst_path, &src_path) {
-            return Err("Cannot move a folder into itself.".to_string());
-        }
-        let dest = resolve_dest(&dst_path, &name);
-        match fs::rename(&src_path, &dest) {
-            Ok(_) => Ok(dest.to_string_lossy().to_string()),
-            Err(rename_err) => {
-                copy_recursive(&src_path, &dest)
-                    .map_err(|e| format!("Rename failed ({}); copy failed: {}", rename_err, e))?;
-                remove_source(&src_path)
-                    .map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
-                Ok(dest.to_string_lossy().to_string())
-            }
-        }
-    })
-    .await
-    .map_err(|e| format!("Error moving: {}", e))?
-}
-
-#[tauri::command]
 pub(crate) async fn link_path(src: String, dst_dir: String, hard: bool) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let src_path = PathBuf::from(&src);
@@ -507,9 +407,14 @@ pub(crate) async fn copy_path_progress(
     let src2 = src_path.clone();
     let dest2 = dest.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut copied = 0u64;
-        copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel, &mut copied)?;
-        Ok(copied)
+        let mut ctx = CopyCtx {
+            app: &app2,
+            id: &id2,
+            cancel: &cancel,
+            target_copied: 0,
+        };
+        copy_tree(&src2, &dest2, Some(&mut ctx))?;
+        Ok(ctx.target_copied)
     })
     .await;
     unregister_cancel(&app, &id);
@@ -566,19 +471,22 @@ pub(crate) async fn move_path_progress(
     let src2 = src_path.clone();
     let dest2 = dest.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut copied = 0u64;
+        let mut ctx = CopyCtx {
+            app: &app2,
+            id: &id2,
+            cancel: &cancel,
+            target_copied: 0,
+        };
         if let Err(rename_err) = fs::rename(&src2, &dest2) {
             // Fallback for cross-device moves; keep the rename error in the
             // message so a failed fallback is still diagnosable.
-            copy_recursive_progress(&src2, &dest2, &app2, &id2, &cancel, &mut copied).map_err(
-                |e| {
-                    if e == "CANCELLED" {
-                        e
-                    } else {
-                        format!("Rename failed ({}); copy failed: {}", rename_err, e)
-                    }
-                },
-            )?;
+            copy_tree(&src2, &dest2, Some(&mut ctx)).map_err(|e| {
+                if e == "CANCELLED" {
+                    e
+                } else {
+                    format!("Rename failed ({}); copy failed: {}", rename_err, e)
+                }
+            })?;
             remove_source(&src2)
                 .map_err(|e| format!("Copied, but source could not be deleted: {}", e))?;
         } else {
@@ -588,7 +496,7 @@ pub(crate) async fn move_path_progress(
                 && !meta.is_dir()
             {
                 let size = meta.len();
-                copied = size;
+                ctx.target_copied = size;
                 if let Some(state) = app2.try_state::<AppState>() {
                     state.progress.lock().unwrap().insert(
                         id2.to_string(),
@@ -604,7 +512,7 @@ pub(crate) async fn move_path_progress(
                 }
             }
         }
-        Ok(copied)
+        Ok(ctx.target_copied)
     })
     .await;
     unregister_cancel(&app, &id);
@@ -713,15 +621,15 @@ mod transfer_tests {
     }
 
     #[test]
-    fn copy_recursive_replicates_symlinks_without_following() {
-        use super::copy_recursive;
+    fn copy_tree_replicates_symlinks_without_following() {
+        use super::copy_tree;
         let outside = unique_dir("outside");
         fs::write(outside.join("a1"), b"x").unwrap();
         let src = unique_dir("copy_src");
         fs::write(src.join("f1"), b"x").unwrap();
         std::os::unix::fs::symlink(&outside, src.join("link")).unwrap();
         let dst = unique_dir("copy_dst").join("copied");
-        copy_recursive(&src, &dst).unwrap();
+        copy_tree(&src, &dst, None).unwrap();
         let copied = dst.join("link");
         assert!(
             fs::symlink_metadata(&copied)
@@ -756,12 +664,12 @@ mod transfer_tests {
 
     #[test]
     fn copy_never_overwrites_existing_destination_entries() {
-        use super::copy_recursive;
+        use super::copy_tree;
         let src = unique_dir("ovr_src");
         fs::write(src.join("f"), b"new").unwrap();
         let dst = unique_dir("ovr_dst");
         fs::write(dst.join("f"), b"precious").unwrap();
-        assert!(copy_recursive(&src.join("f"), &dst.join("f")).is_err());
+        assert!(copy_tree(&src.join("f"), &dst.join("f"), None).is_err());
         assert_eq!(fs::read(dst.join("f")).unwrap(), b"precious");
         fs::remove_dir_all(&src).unwrap();
         fs::remove_dir_all(&dst).unwrap();

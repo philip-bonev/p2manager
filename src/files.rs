@@ -179,23 +179,3 @@ pub(crate) async fn rename_path(path: String, new_name: String) -> Result<String
     .await
     .map_err(|e| format!("Error renaming: {}", e))?
 }
-
-#[tauri::command]
-pub(crate) async fn delete_path(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let p = PathBuf::from(&path);
-        let meta =
-            fs::symlink_metadata(&p).map_err(|e| format!("Error reading {}: {}", path, e))?;
-        if is_link_like(&meta) {
-            // Delete the link itself; remove_dir_all on a symlink to a
-            // directory would fail (or worse, delete the target's content).
-            remove_link(&p)
-        } else if meta.is_dir() {
-            fs::remove_dir_all(&p).map_err(|e| format!("Error deleting {}: {}", path, e))
-        } else {
-            fs::remove_file(&p).map_err(|e| format!("Error deleting {}: {}", path, e))
-        }
-    })
-    .await
-    .map_err(|e| format!("Error deleting: {}", e))?
-}

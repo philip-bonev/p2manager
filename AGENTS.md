@@ -11,7 +11,7 @@
   - `state.rs` — `AppState` (window geometry, cancel flags, progress map) + `WindowGeometry`
   - `settings.rs` — `AppSettings`/`ColumnWidths`, load/save to `~/.p2manager/config.json`, all `get_*/set_*` preference commands
   - `paths.rs` — home directory helpers, `expand_env`
-  - `files.rs` — `FileEntry`/`DirListing`, entry metadata helpers, `list_dir`, `make_dir`, `rename_path`, `delete_path`
+  - `files.rs` — `FileEntry`/`DirListing`, entry metadata helpers, `list_dir`, `make_dir`, `rename_path`
   - `search.rs` — glob/regex matcher builders + recursive `search_files`
   - `transfer.rs` — copy/move/link, recursive copy & delete with progress/cancellation
   - `viewer.rs` — text chunks, image scope authorization, syntect highlighting (+ tests)
@@ -33,7 +33,7 @@
   - `i18n.js` — bg/en translations + helpers (shared by all windows)
 - Served as `frontendDist: "web"`. There is NO npm/package.json — do not run `npm install`; edit files directly.
 - **Config:** `tauri.conf.json` (main window label `"main"`), `capabilities/default.json`, `Cargo.toml`.
-- **Plugins:** opener, dialog, fs, window-state, single-instance, log.
+- **Plugins:** dialog (opener/fs/window-state/single-instance/log were never added — do not list them).
 - **Platform:** Windows, Linux, macOS. Feature differences handled with `#[cfg(...)]` in Rust.
 
 ## 3. Architecture & Data Flow (important)
@@ -47,7 +47,7 @@
 - **Tauri v2 API notes:** `.run(closure)` is on `App` (use `.build(context).expect(...).run(...)`); `RunEvent::ExitRequested{code, api}`; `WindowEvent::Resized(PhysicalSize<u32>)` / `Moved(PhysicalPosition<i32>)`. `WebviewWindowBuilder::inner_size/position` take logical f64 values — for exact physical placement use `window.set_position(PhysicalPosition)` after build.
 
 ## 4. Backend Commands (registered in `src/lib.rs`, implemented per module)
-`list_dir`, `home_dir`, `make_dir`, `rename_path`, `delete_path`, `delete_path_progress` (async with progress), `copy_path`, `move_path`, `link_path` (hard/soft link), `read_text_file`, `read_file_chunk`, `path_info`, `get_file_permissions`, `set_file_permissions` (POSIX rwx bits on Unix, read-only/archive/system/hidden attributes on Windows; async), `open_path`, `edit_path` (default editor: macOS `open -e`, Linux `$EDITOR`/`xdg-open`, Windows `ShellExecuteW` verb `"edit"`), `quit_app`, `get_appearance`, `set_theme`, `set_font`, `set_font_size`, `set_diff_command`, `set_diff_in_terminal`, `set_edit_command`, `set_edit_in_terminal`, `set_show_hidden`, `set_fuzzy_search`, `set_column_widths`, `get_favorites`, `set_favorites`, `get_fav_apps`, `set_fav_apps`, `open_settings`, `open_help`, `open_search`, `open_view`, `open_info`, `open_permissions` (open/center secondary windows), `search_files` (async, glob/regex, exclusions, recursive, content search), `copy_path_progress` / `move_path_progress` (async with per-file + overall progress), `get_copy_progress` (returns `Option<serde_json::Value>`), `cancel_copy`, `run_diff`, `run_edit`, `run_command`, `get_app_version`, `get_about_info`, `expand_env` (expands `%VAR%` on Windows, `$VAR`/`${VAR}` on Unix).
+`list_dir`, `home_dir`, `make_dir`, `rename_path`, `delete_path_progress` (async with progress), `link_path` (hard/soft link), `read_text_file`, `read_file_chunk`, `authorize_view_image` (asset scope grant for the viewer), `highlight_code_text` (Syntect, viewer only), `path_info`, `get_file_permissions`, `set_file_permissions` (POSIX rwx bits on Unix, read-only/archive/system/hidden attributes on Windows; async), `open_path`, `edit_path` (default editor: macOS `open -e`, Linux `$EDITOR`/`xdg-open`, Windows `ShellExecuteW` verb `"edit"`), `quit_app`, `get_appearance`, `set_theme`, `set_font`, `set_font_size`, `set_diff_command`, `set_diff_in_terminal`, `set_edit_command`, `set_edit_in_terminal`, `set_show_hidden`, `set_fuzzy_search`, `set_column_widths`, `get_favorites`, `set_favorites`, `get_fav_apps`, `set_fav_apps`, `open_settings`, `open_help`, `open_search`, `open_view`, `open_info`, `open_permissions` (open/center secondary windows), `search_files` (async, glob/regex, exclusions, recursive, content search), `copy_path_progress` / `move_path_progress` (async with per-file + overall progress, return `{path, copied}`), `get_copy_progress` (returns `Option<serde_json::Value>`), `cancel_copy`, `run_diff`, `run_edit`, `run_command`, `get_about_info`, `expand_env` (expands `%VAR%` on Windows, `$VAR`/`${VAR}` on Unix).
 - `AppState.progress` is `HashMap<String, serde_json::Value>` — supports both `CopyProgress` and `DeleteProgress` structs.
 
 ## 5. Frontend Key Bindings (F-key bar)

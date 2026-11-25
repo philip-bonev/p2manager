@@ -12,11 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#[tauri::command]
-pub(crate) fn get_app_version() -> Result<String, String> {
-    Ok(env!("CARGO_PKG_VERSION").to_string())
-}
-
 const LICENSE_TEXT: &str = include_str!("../LICENSE");
 
 #[tauri::command]
