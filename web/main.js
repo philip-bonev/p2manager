@@ -289,6 +289,12 @@ function render(side) {
       const e = row.entry;
       if (e.isDir) li.classList.add("dir");
       if (s.marked.has(idx)) li.classList.add("marked");
+      if (
+        clipboard.isCut &&
+        clipboard.files.includes(`${s.path.replace(/\/$/, "")}/${e.name}`)
+      ) {
+        li.classList.add("cut");
+      }
       const mark = document.createElement("span");
       mark.className = "mark";
       mark.textContent = s.marked.has(idx) ? "*" : "";
@@ -474,9 +480,7 @@ function copyToClipboard(isCut) {
   if (files.length === 0) return;
   clipboard = { files, isCut };
   document.querySelector("#btn-paste").classList.toggle("has-clip", true);
-  listItems(side).forEach((li, i) => {
-    li.classList.toggle("cut", isCut && s.marked.has(i));
-  });
+  render(side);
   updateStatus();
 }
 
@@ -531,7 +535,7 @@ function updateStatus() {
   let sel = t("status.selectedNone");
   if (row) {
     if (row.kind === "parent") {
-      sel = t("status.up", { path: act.parent });
+      sel = t("status.up", { path: act.parent ?? "—" });
     } else if (row.entry.isDir) {
       sel = t("status.dir", { name: row.entry.name });
     } else {
@@ -542,7 +546,7 @@ function updateStatus() {
       });
     }
   }
-  statusbar.textContent = `${t("status.active")}: ${act.path} | ${t("status.selected")}: ${sel} | ${t("status.other")}: ${other.path}`;
+  statusbar.textContent = `${t("status.active")}: ${act.path ?? "—"} | ${t("status.selected")}: ${sel} | ${t("status.other")}: ${other.path ?? "—"}`;
 }
 
 function selectedRow(side) {
@@ -679,7 +683,8 @@ async function copyOrMove(op, externalSources) {
   let targets = [];
   if (externalSources && externalSources.length > 0) {
     targets = externalSources.map((p) => {
-      const name = p.split("/").pop() || p.split("\\").pop();
+      const name =
+        p.replace(/\\/g, "/").replace(/\/$/, "").split("/").pop() || p;
       return { row: { entry: { name, size: 0 } }, path: p };
     });
   } else {
@@ -712,15 +717,20 @@ async function copyOrMove(op, externalSources) {
   const checkboxes =
     op === "copy" && !externalSources
       ? [
-          { id: "hard", label: t("link.hard"), checked: false },
-          { id: "soft", label: t("link.soft"), checked: false },
+          { id: "hard", label: t("link.hard"), checked: false, exclusive: true },
+          { id: "soft", label: t("link.soft"), checked: false, exclusive: true },
         ]
       : [];
   const name =
     targets.length === 1
       ? targets[0].row.entry.name
       : t("copyMove.multi", { count: targets.length });
-  const srcLabel = externalSources ? (activeSide === "left" ? state.right.path : state.left.path) : s.path;
+  const dirOf = (p) => {
+    const norm = p.replace(/\\/g, "/").replace(/\/$/, "");
+    const at = norm.lastIndexOf("/");
+    return at > 0 ? norm.slice(0, at) : norm;
+  };
+  const srcLabel = externalSources ? dirOf(targets[0].path) : s.path;
   const res = await confirmModal(
     verb,
     t("copyMove.confirm", {
@@ -1273,9 +1283,19 @@ function confirmModal(title, message, checkboxes) {
         const input = document.createElement("input");
         input.type = "checkbox";
         input.checked = !!cb.checked;
+        input.dataset.id = cb.id;
         values[cb.id] = input.checked;
         input.addEventListener("change", () => {
           values[cb.id] = input.checked;
+          if (cb.exclusive && input.checked) {
+            // Radio-like behavior: checking one exclusive box clears the others.
+            boxGroup.querySelectorAll("input").forEach((other) => {
+              if (other !== input && other.checked) {
+                other.checked = false;
+                values[other.dataset.id] = false;
+              }
+            });
+          }
         });
         label.appendChild(input);
         label.appendChild(document.createTextNode(cb.label));
@@ -1589,23 +1609,19 @@ function favModal(opts) {
         const b = document.createElement("button");
         b.textContent = label;
         if (cls) b.className = cls;
-        let mouse = false;
         const run = async () => {
           await handler();
           if (!noRender) render();
         };
         b.addEventListener("mousedown", (ev) => {
           ev.preventDefault();
-          mouse = true;
           run();
         });
         b.addEventListener("click", (ev) => {
           ev.preventDefault();
-          if (mouse) {
-            mouse = false;
-            return;
-          }
-          run();
+          // Keyboard activation (Enter/Space) has detail 0; mouse presses are
+          // already handled by mousedown above.
+          if (ev.detail === 0) run();
         });
         modalActions.appendChild(b);
       };
