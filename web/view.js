@@ -259,7 +259,7 @@ pre.addEventListener("scroll", async () => {
 new ResizeObserver(() => renderViewerText()).observe(pre);
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.ctrlKey && ev.key.toLowerCase() === "a" && !pre.hidden) {
+  if (ev.ctrlKey && ev.code === "KeyA" && !pre.hidden) {
     ev.preventDefault();
     const selection = window.getSelection();
     const range = document.createRange();

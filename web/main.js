@@ -2017,7 +2017,7 @@ document.addEventListener("keydown", (ev) => {
   }
 
   const side = activeSide;
-  if (ev.ctrlKey && ev.key.toLowerCase() === "u") {
+  if (ev.ctrlKey && ev.code === "KeyU") {
     ev.preventDefault();
     swapPanels();
     return;
@@ -2037,19 +2037,19 @@ document.addEventListener("keydown", (ev) => {
     changeFolderModal();
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "r") {
+  if (ev.ctrlKey && ev.code === "KeyR") {
     ev.preventDefault();
     runCommandModal();
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "d") {
+  if (ev.ctrlKey && ev.code === "KeyD") {
     ev.preventDefault();
     favoritesModal().then((p) => {
       if (p) loadDir(activeSide, p);
     });
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "s") {
+  if (ev.ctrlKey && ev.code === "KeyS") {
     ev.preventDefault();
     favAppsModal().then((appPath) => {
       if (!appPath) return;
@@ -2065,22 +2065,22 @@ document.addEventListener("keydown", (ev) => {
     });
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "a") {
+  if (ev.ctrlKey && ev.code === "KeyA") {
     ev.preventDefault();
     selectAll(side);
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "c") {
+  if (ev.ctrlKey && ev.code === "KeyC") {
     ev.preventDefault();
     copyToClipboard(false);
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "x") {
+  if (ev.ctrlKey && ev.code === "KeyX") {
     ev.preventDefault();
     copyToClipboard(true);
     return;
   }
-  if (ev.ctrlKey && ev.key.toLowerCase() === "v") {
+  if (ev.ctrlKey && ev.code === "KeyV") {
     ev.preventDefault();
     pasteFromClipboard();
     return;
@@ -2101,11 +2101,11 @@ document.addEventListener("keydown", (ev) => {
       break;
     case "PageDown":
       ev.preventDefault();
-      moveSelection(side, pageStep(side));
+      moveSelection(side, pageStep(side), ev.shiftKey);
       break;
     case "PageUp":
       ev.preventDefault();
-      moveSelection(side, -pageStep(side));
+      moveSelection(side, -pageStep(side), ev.shiftKey);
       break;
     case "Enter":
       ev.preventDefault();
