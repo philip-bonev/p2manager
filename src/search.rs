@@ -126,6 +126,9 @@ fn file_content_matches(
     true
 }
 
+/// Upper bound on returned results so a broad pattern cannot exhaust memory.
+const MAX_RESULTS: usize = 5000;
+
 fn search_walk(
     dir: &Path,
     exclusions: &[String],
@@ -142,6 +145,9 @@ fn search_walk(
         Err(_) => return,
     };
     for entry in entries.flatten() {
+        if results.len() >= MAX_RESULTS {
+            return;
+        }
         let p = entry.path();
         let name = match p.file_name().and_then(|n| n.to_str()) {
             Some(n) => n,
@@ -238,6 +244,9 @@ pub(crate) async fn search_files(params: SearchParams) -> Result<Vec<String>, St
     } else {
         (None, None)
     };
+    if file_re.is_none() && content_re.is_none() && content_plain.is_none() {
+        return Err("Empty search: enter a name pattern or content text.".to_string());
+    }
     let recursive = params.recursive;
     let content_enabled = params.content_enabled;
     let content_ignore_case = params.content_ignore_case;

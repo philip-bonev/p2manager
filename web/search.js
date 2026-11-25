@@ -124,7 +124,13 @@ async function doSearch() {
     contentIgnoreCase: cIg.checked,
   };
   if (!params.basePath) {
-    hint.textContent = t("err.noSelection");
+    hint.textContent = t("searchFiles.noBase");
+    return;
+  }
+  const hasNamePattern = params.pattern.trim() !== "";
+  const hasContent = params.contentEnabled && params.contentPattern.trim() !== "";
+  if (!hasNamePattern && !hasContent) {
+    hint.textContent = t("searchFiles.noCriteria");
     return;
   }
   searchBtn.disabled = true;
@@ -148,7 +154,8 @@ async function doSearch() {
         if (i === 0) li.classList.add("selected");
         results.appendChild(li);
       });
-      hint.textContent = t("searchFiles.resultsCount", { count: found.length });
+      hint.textContent = t("searchFiles.resultsCount", { count: found.length }) +
+        (contentEnable.checked ? ` · ${t("searchFiles.contentSkipNote")}` : "");
       results.focus();
     }
   } catch (err) {
@@ -160,11 +167,13 @@ async function doSearch() {
 }
 
 searchBtn.addEventListener("mousedown", doSearch);
-patternInput.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") {
-    ev.preventDefault();
-    doSearch();
-  }
+document.querySelectorAll("#s-base, #s-excl, #s-pattern, #s-content-pattern").forEach((input) => {
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      doSearch();
+    }
+  });
 });
 
 win
