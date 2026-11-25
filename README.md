@@ -43,7 +43,7 @@ themeable UI.
 
 | Layer     | Location        | Notes                                                        |
 |-----------|-----------------|--------------------------------------------------------------|
-| Backend   | `src/lib.rs`    | Single Rust file, all Tauri commands, ~1900 lines            |
+| Backend   | `src/`          | 13 focused Rust modules; `lib.rs` only wires Tauri (`state`, `settings`, `paths`, `files`, `search`, `transfer`, `viewer`, `info`, `permissions`, `windows`, `launch`, `about`) |
 | Frontend  | `web/`          | `index.html`/`main.js`/`styles.css` (main window) plus `settings`, `help`, `search`, `view`, `info` and `permissions` windows, each with its own html/js/css |
 | Shared    | `web/common.css`, `web/appearance.js`, `web/i18n.js` | Themes, form widgets, window chrome; theme/font sync; translations |
 | Config    | `tauri.conf.json`, `capabilities/default.json`, `Cargo.toml` | Window definitions and permissions |
