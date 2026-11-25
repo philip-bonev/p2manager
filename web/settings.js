@@ -66,6 +66,15 @@ invoke("get_appearance").then((a) => {
   if (r) r.checked = true;
   fontSelect.value = a.font;
   sizeSelect.value = String(a.fontSize);
+  if (sizeSelect.value !== String(a.fontSize)) {
+    // Configured size outside the preset list: show and keep it instead of
+    // silently resetting to an empty selection (which saves as 0 -> 10).
+    const o = document.createElement("option");
+    o.value = String(a.fontSize);
+    o.textContent = t("sizePx", { size: a.fontSize });
+    sizeSelect.appendChild(o);
+    sizeSelect.value = String(a.fontSize);
+  }
   diffInput.value = a.diffCommand || "";
   diffTermCb.checked = !!a.diffInTerminal;
   editInput.value = a.editCommand || "";
@@ -93,6 +102,7 @@ let diffDebounce = null;
 diffInput.addEventListener("input", () => {
   clearTimeout(diffDebounce);
   diffDebounce = setTimeout(async () => {
+    diffDebounce = null;
     try { await invoke("set_diff_command", { command: diffInput.value }); } catch {}
   }, 400);
 });
@@ -118,6 +128,7 @@ let editDebounce = null;
 editInput.addEventListener("input", () => {
   clearTimeout(editDebounce);
   editDebounce = setTimeout(async () => {
+    editDebounce = null;
     try { await invoke("set_edit_command", { command: editInput.value }); } catch {}
   }, 400);
 });
@@ -138,3 +149,25 @@ editBrowse.addEventListener("mousedown", async () => {
     editInput.dispatchEvent(new Event("input"));
   } catch {}
 });
+
+async function flushPending() {
+  const jobs = [];
+  if (diffDebounce) {
+    clearTimeout(diffDebounce);
+    diffDebounce = null;
+    jobs.push(invoke("set_diff_command", { command: diffInput.value }).catch(() => {}));
+  }
+  if (editDebounce) {
+    clearTimeout(editDebounce);
+    editDebounce = null;
+    jobs.push(invoke("set_edit_command", { command: editInput.value }).catch(() => {}));
+  }
+  await Promise.all(jobs);
+}
+
+// Save still-debounced command edits before the window goes away.
+win.onCloseRequested((event) => {
+  if (!diffDebounce && !editDebounce) return;
+  event.preventDefault();
+  flushPending().finally(() => win.close().catch(() => {}));
+}).catch(() => {});
