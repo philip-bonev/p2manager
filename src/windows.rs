@@ -65,14 +65,17 @@ pub(crate) fn save_window_geometry(app: &tauri::AppHandle) {
 struct ChildWindowSpec {
     label: &'static str,
     url: &'static str,
-    title: &'static str,
     width: f64,
     height: f64,
     min_width: f64,
     min_height: f64,
 }
 
-fn open_child_window(app: &tauri::AppHandle, spec: &ChildWindowSpec) -> Result<(), String> {
+fn open_child_window(
+    app: &tauri::AppHandle,
+    spec: &ChildWindowSpec,
+    title: &str,
+) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(spec.label) {
         let _ = existing.unminimize();
         let _ = existing.set_focus();
@@ -97,7 +100,7 @@ fn open_child_window(app: &tauri::AppHandle, spec: &ChildWindowSpec) -> Result<(
         y = y.clamp(mp.y, max_y.max(mp.y));
     }
     let window = WebviewWindowBuilder::new(app, spec.label, WebviewUrl::App(spec.url.into()))
-        .title(spec.title)
+        .title(title)
         .inner_size(spec.width, spec.height)
         .min_inner_size(spec.min_width, spec.min_height)
         .build()
@@ -108,97 +111,97 @@ fn open_child_window(app: &tauri::AppHandle, spec: &ChildWindowSpec) -> Result<(
 }
 
 #[tauri::command]
-pub(crate) async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn open_settings(app: tauri::AppHandle, title: String) -> Result<(), String> {
     open_child_window(
         &app,
         &ChildWindowSpec {
             label: "settings",
             url: "settings.html",
-            title: "Settings",
             width: 560.0,
             height: 680.0,
             min_width: 460.0,
             min_height: 520.0,
         },
+        &title,
     )
 }
 
 #[tauri::command]
-pub(crate) async fn open_help(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn open_help(app: tauri::AppHandle, title: String) -> Result<(), String> {
     open_child_window(
         &app,
         &ChildWindowSpec {
             label: "help",
             url: "help.html",
-            title: "Help",
             width: 840.0,
             height: 620.0,
             min_width: 560.0,
             min_height: 420.0,
         },
+        &title,
     )
 }
 
 #[tauri::command]
-pub(crate) async fn open_search(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn open_search(app: tauri::AppHandle, title: String) -> Result<(), String> {
     open_child_window(
         &app,
         &ChildWindowSpec {
             label: "search",
             url: "search.html",
-            title: "Search files",
             width: 760.0,
             height: 660.0,
             min_width: 640.0,
             min_height: 560.0,
         },
+        &title,
     )
 }
 
 #[tauri::command]
-pub(crate) async fn open_view(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn open_view(app: tauri::AppHandle, title: String) -> Result<(), String> {
     open_child_window(
         &app,
         &ChildWindowSpec {
             label: "view",
             url: "view.html",
-            title: "View",
             width: 900.0,
             height: 700.0,
             min_width: 560.0,
             min_height: 400.0,
         },
+        &title,
     )
 }
 
 #[tauri::command]
-pub(crate) async fn open_info(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn open_info(app: tauri::AppHandle, title: String) -> Result<(), String> {
     open_child_window(
         &app,
         &ChildWindowSpec {
             label: "info",
             url: "info.html",
-            title: "Info",
             width: 520.0,
             height: 460.0,
             min_width: 420.0,
             min_height: 320.0,
         },
+        &title,
     )
 }
 
 #[tauri::command]
-pub(crate) async fn open_permissions(app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn open_permissions(app: tauri::AppHandle, title: String) -> Result<(), String> {
     open_child_window(
         &app,
         &ChildWindowSpec {
             label: "permissions",
             url: "permissions.html",
-            title: "Permissions",
             width: 520.0,
             height: 440.0,
             min_width: 440.0,
             min_height: 360.0,
         },
+        &title,
     )
 }

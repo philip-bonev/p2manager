@@ -960,7 +960,7 @@ async function viewFile() {
   if (!row || row.kind === "parent") return;
   pendingViewPath = selectedPath(side);
   try {
-    await invoke("open_view");
+    await invoke("open_view", { title: t("view.window") });
   } catch (err) {
     alertModal(t("err.title"), String(err));
     return;
@@ -992,7 +992,7 @@ async function fileInfo() {
   if (!row || row.kind === "parent") return;
   pendingInfoPath = selectedPath(side);
   try {
-    await invoke("open_info");
+    await invoke("open_info", { title: t("info.title") });
   } catch (err) {
     alertModal(t("err.title"), String(err));
     return;
@@ -1009,7 +1009,7 @@ async function openPermissionsWindow() {
   }
   pendingPermissionsPath = selectedPath(side);
   try {
-    await invoke("open_permissions");
+    await invoke("open_permissions", { title: t("permissions.title") });
   } catch (err) {
     alertModal(t("err.title"), String(err));
     return;
@@ -1917,7 +1917,7 @@ function sendSearchOpen() {
 
 async function openSearchWindow() {
   try {
-    await invoke("open_search");
+    await invoke("open_search", { title: t("searchFiles.title") });
   } catch (err) {
     alertModal(t("err.title"), String(err));
     return;
@@ -1950,7 +1950,7 @@ getCurrentWindow()
 
 async function openSettingsWindow() {
   try {
-    await invoke("open_settings");
+    await invoke("open_settings", { title: t("settings.title") });
   } catch (err) {
     alertModal(t("err.title"), String(err));
   }
@@ -1958,7 +1958,7 @@ async function openSettingsWindow() {
 
 async function openHelpWindow() {
   try {
-    await invoke("open_help");
+    await invoke("open_help", { title: t("help.title") });
   } catch (err) {
     alertModal(t("err.title"), String(err));
   }
