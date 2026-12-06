@@ -108,6 +108,55 @@ fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Намира приложението по подразбиране за даден файл чрез NSWorkspace.
+#[cfg(target_os = "macos")]
+fn macos_default_app(path: &Path) -> Option<PathBuf> {
+    let script = "function run(argv) { ObjC.import('AppKit'); \
+        var u = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL(\
+        $.NSURL.fileURLWithPath(argv[0])); \
+        return u ? u.path.js : ''; }";
+    let out = std::process::Command::new("osascript")
+        .arg("-l")
+        .arg("JavaScript")
+        .arg("-e")
+        .arg(script)
+        .arg("--")
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let app = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if app.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(app))
+    }
+}
+
+/// macOS 27 не доставя документа към приложение чрез open event (нито към
+/// стартирано, нито към ново стартирано чрез `open -n <файл>` — приложението
+/// се отваря без файла). Затова файлът се подава като argv аргумент:
+/// `open -n <app> --args <файл>`.
+#[cfg(target_os = "macos")]
+fn macos_open(p: &Path) -> std::io::Result<()> {
+    let mut cmd = std::process::Command::new("open");
+    if p.is_dir() {
+        cmd.arg(p);
+        return spawn_detached(&mut cmd);
+    }
+    match macos_default_app(p) {
+        Some(app) => {
+            cmd.arg("-n").arg(app).arg("--args").arg(p);
+        }
+        None => {
+            cmd.arg("-n").arg(p);
+        }
+    }
+    spawn_detached(&mut cmd)
+}
+
 #[tauri::command]
 pub(crate) async fn open_path(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -145,16 +194,7 @@ pub(crate) async fn open_path(path: String) -> Result<(), String> {
             }
 
             #[cfg(target_os = "macos")]
-            let result = {
-                let mut cmd = std::process::Command::new("open");
-                // macOS 27 does not deliver the document to an already running
-                // application, so files are always opened in a new instance.
-                if !p.is_dir() {
-                    cmd.arg("-n");
-                }
-                cmd.arg(&path);
-                spawn_detached(&mut cmd)
-            };
+            let result = macos_open(&p);
 
             #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
             let result = {
