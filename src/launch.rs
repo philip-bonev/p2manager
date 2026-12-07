@@ -135,10 +135,26 @@ fn macos_default_app(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// macOS 27 не доставя документа към приложение чрез open event (нито към
-/// стартирано, нито към ново стартирано чрез `open -n <файл>` — приложението
-/// се отваря без файла). Затова файлът се подава като argv аргумент:
-/// `open -n <app> --args <файл>`.
+/// Дали приложението е sandbox-нато (App Sandbox). Такива приложения (TextEdit,
+/// Preview и другите на Apple) могат да отворят документ само ако macOS подаде
+/// sandbox extension за файла — това става чрез document delivery, а не чрез
+/// `--args`, при който extension липсва и се получава „permission denied".
+#[cfg(target_os = "macos")]
+fn macos_app_is_sandboxed(app: &Path) -> bool {
+    std::process::Command::new("codesign")
+        .arg("-d")
+        .arg("--entitlements")
+        .arg("-")
+        .arg(app)
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).contains("app-sandbox"))
+        .unwrap_or(false)
+}
+
+/// macOS 27 не доставя документа към CLI-базирани приложения (напр. mpv) чрез
+/// open event — те четат файлове само от argv. Затова:
+/// - sandbox-нати приложения → `open -n <app> <файл>` (document delivery + extension);
+/// - всички останали → `open -n <app> --args <файл>` (argv).
 #[cfg(target_os = "macos")]
 fn macos_open(p: &Path) -> std::io::Result<()> {
     let mut cmd = std::process::Command::new("open");
@@ -147,6 +163,9 @@ fn macos_open(p: &Path) -> std::io::Result<()> {
         return spawn_detached(&mut cmd);
     }
     match macos_default_app(p) {
+        Some(app) if macos_app_is_sandboxed(&app) => {
+            cmd.arg("-n").arg(app).arg(p);
+        }
         Some(app) => {
             cmd.arg("-n").arg(app).arg("--args").arg(p);
         }
